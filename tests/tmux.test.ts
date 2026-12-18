@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   TMUX_FACET_NAMES,
@@ -105,8 +105,16 @@ async function fixtureCapabilities(
 }
 
 function liveTempDir(): string {
-  mkdirSync(SCRATCH_TMP, { recursive: true });
-  return SCRATCH_TMP;
+  const configured = process.env.BETTERMUX_PROBE_TMPDIR?.trim() || process.env.BETTERMUX_TEST_TMPDIR?.trim();
+  const base = configured !== undefined && configured !== "" ? configured : SCRATCH_TMP;
+  try {
+    mkdirSync(base, { recursive: true });
+    return mkdtempSync(join(base, "r"));
+  } catch {
+    const fallback = join(process.cwd(), "out", "probe-tmp");
+    mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
 }
 
 function normalizeEnvSensitiveRaw(raw: TmuxProbeRaw): TmuxProbeRaw {
@@ -783,97 +791,115 @@ describe("option gating", () => {
 
 describe("live probe", () => {
   test("rejects a TMUX_TMPDIR path over the 90-byte limit", async () => {
-    const tempDir = join(liveTempDir(), "x".repeat(60));
-    await expect(probeTmux(BIN_34, { tempDir })).rejects.toThrow(/90-byte limit/);
+    const root = liveTempDir();
+    try {
+      const tempDir = join(root, "x".repeat(60));
+      await expect(probeTmux(BIN_34, { tempDir })).rejects.toThrow(/90-byte limit/);
+      expect(readdirSync(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(!existsSync(BIN_34))("tmux 3.4 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir);
-    const { raw, cleaned } = await probeTmux(BIN_34, { tempDir });
-    expect(cleaned).toBe(true);
-    expectRawMatchesFixture(raw, "3.4");
-    expect(raw.version).toBe("tmux 3.4");
-    expect(raw.decrqssReplyHex).toBe("");
-    expect(raw.decrqm12ReplyHex).toBe("");
-    const dict = await parseDictionary(raw);
-    expect(dict.bindings.length).toBe(260);
-    expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.4"].tables);
-    expect(dict.bindingErrors).toBe(0);
-    const caps = deriveCapabilities(raw, dict);
-    expect(caps.facets.cursor_query.supported).toBe(false);
-    expect(caps.facets.decrqm_cursor_blink.supported).toBe(false);
-    expect(caps.facets.prompt_cursor_options.supported).toBe(false);
-    expect(caps.facets.floating_panes.supported).toBe(false);
-    expect(caps.facets.copy_mode_line_numbers.supported).toBe(false);
-    expect(caps.facets.move_table.supported).toBe(false);
-    expect(caps.facets.theme_colors.supported).toBe(false);
-    expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir);
-    expect(after).toEqual(before);
+    try {
+      const before = readdirSync(tempDir);
+      const { raw, cleaned } = await probeTmux(BIN_34, { tempDir });
+      expect(cleaned).toBe(true);
+      expectRawMatchesFixture(raw, "3.4");
+      expect(raw.version).toBe("tmux 3.4");
+      expect(raw.decrqssReplyHex).toBe("");
+      expect(raw.decrqm12ReplyHex).toBe("");
+      const dict = await parseDictionary(raw);
+      expect(dict.bindings.length).toBe(260);
+      expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.4"].tables);
+      expect(dict.bindingErrors).toBe(0);
+      const caps = deriveCapabilities(raw, dict);
+      expect(caps.facets.cursor_query.supported).toBe(false);
+      expect(caps.facets.decrqm_cursor_blink.supported).toBe(false);
+      expect(caps.facets.prompt_cursor_options.supported).toBe(false);
+      expect(caps.facets.floating_panes.supported).toBe(false);
+      expect(caps.facets.copy_mode_line_numbers.supported).toBe(false);
+      expect(caps.facets.move_table.supported).toBe(false);
+      expect(caps.facets.theme_colors.supported).toBe(false);
+      expect(caps.facets.mouse_default_on.supported).toBe(false);
+      const after = readdirSync(tempDir);
+      expect(after).toEqual(before);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(!existsSync(BIN_37))("tmux 3.7 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir);
-    const { raw, cleaned } = await probeTmux(BIN_37, { tempDir });
-    expect(cleaned).toBe(true);
-    expectRawMatchesFixture(raw, "3.7");
-    expect(raw.version).toBe("tmux 3.7");
-    expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
-    expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
-    const dict = await parseDictionary(raw);
-    expect(dict.bindings.length).toBe(275);
-    expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.7"].tables);
-    expect(dict.bindingErrors).toBe(0);
-    const caps = deriveCapabilities(raw, dict);
-    expect(caps.probes.decrqss).toEqual({
-      replied: true,
-      cursorStyle: 0,
-      replyHex: "1b5031247220713020711b5c",
-    });
-    expect(caps.probes.decrqm12).toEqual({
-      replied: true,
-      blink: "steady",
-      replyHex: "1b5b3f31323b322479",
-    });
-    expect(caps.facets.cursor_query.supported).toBe(true);
-    expect(caps.facets.decrqm_cursor_blink.supported).toBe(true);
-    expect(caps.facets.prompt_cursor_options.supported).toBe(true);
-    expect(caps.facets.prompt_command_cursor_colour.supported).toBe(false);
-    expect(caps.facets.floating_panes.supported).toBe(true);
-    expect(caps.facets.copy_mode_line_numbers.supported).toBe(true);
-    expect(caps.facets.move_table.supported).toBe(false);
-    expect(caps.facets.extended_keys_format.supported).toBe(true);
-    expect(caps.facets.theme_colors.supported).toBe(false);
-    expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir);
-    expect(after).toEqual(before);
+    try {
+      const before = readdirSync(tempDir);
+      const { raw, cleaned } = await probeTmux(BIN_37, { tempDir });
+      expect(cleaned).toBe(true);
+      expectRawMatchesFixture(raw, "3.7");
+      expect(raw.version).toBe("tmux 3.7");
+      expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
+      expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
+      const dict = await parseDictionary(raw);
+      expect(dict.bindings.length).toBe(275);
+      expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.7"].tables);
+      expect(dict.bindingErrors).toBe(0);
+      const caps = deriveCapabilities(raw, dict);
+      expect(caps.probes.decrqss).toEqual({
+        replied: true,
+        cursorStyle: 0,
+        replyHex: "1b5031247220713020711b5c",
+      });
+      expect(caps.probes.decrqm12).toEqual({
+        replied: true,
+        blink: "steady",
+        replyHex: "1b5b3f31323b322479",
+      });
+      expect(caps.facets.cursor_query.supported).toBe(true);
+      expect(caps.facets.decrqm_cursor_blink.supported).toBe(true);
+      expect(caps.facets.prompt_cursor_options.supported).toBe(true);
+      expect(caps.facets.prompt_command_cursor_colour.supported).toBe(false);
+      expect(caps.facets.floating_panes.supported).toBe(true);
+      expect(caps.facets.copy_mode_line_numbers.supported).toBe(true);
+      expect(caps.facets.move_table.supported).toBe(false);
+      expect(caps.facets.extended_keys_format.supported).toBe(true);
+      expect(caps.facets.theme_colors.supported).toBe(false);
+      expect(caps.facets.mouse_default_on.supported).toBe(false);
+      const after = readdirSync(tempDir);
+      expect(after).toEqual(before);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(!existsSync(HOST_TMUX))("tmux 3.8 host isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir);
-    const { raw, cleaned } = await probeTmux(HOST_TMUX, { tempDir });
-    expect(cleaned).toBe(true);
-    expectRawMatchesFixture(raw, "3.8");
-    expect(raw.version).toBe("tmux 3.8");
-    expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
-    expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
-    const dict = await parseDictionary(raw);
-    expect(dict.bindings.length).toBe(308);
-    expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.8"].tables);
-    expect(dict.bindingErrors).toBe(0);
-    const caps = deriveCapabilities(raw, dict);
-    expect(caps.probes.decrqss.cursorStyle).toBe(0);
-    expect(caps.probes.decrqm12.blink).toBe("steady");
-    expect(caps.facets.prompt_cursor_options.supported).toBe(true);
-    expect(caps.facets.prompt_command_cursor_colour.supported).toBe(true);
-    expect(caps.facets.floating_panes.supported).toBe(true);
-    expect(caps.facets.copy_mode_line_numbers.supported).toBe(true);
-    expect(caps.facets.move_table.supported).toBe(true);
-    expect(caps.facets.mouse_default_on.supported).toBe(true);
-    const after = readdirSync(tempDir);
-    expect(after).toEqual(before);
+    try {
+      const before = readdirSync(tempDir);
+      const { raw, cleaned } = await probeTmux(HOST_TMUX, { tempDir });
+      expect(cleaned).toBe(true);
+      expectRawMatchesFixture(raw, "3.8");
+      expect(raw.version).toBe("tmux 3.8");
+      expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
+      expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
+      const dict = await parseDictionary(raw);
+      expect(dict.bindings.length).toBe(308);
+      expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.8"].tables);
+      expect(dict.bindingErrors).toBe(0);
+      const caps = deriveCapabilities(raw, dict);
+      expect(caps.probes.decrqss.cursorStyle).toBe(0);
+      expect(caps.probes.decrqm12.blink).toBe("steady");
+      expect(caps.facets.prompt_cursor_options.supported).toBe(true);
+      expect(caps.facets.prompt_command_cursor_colour.supported).toBe(true);
+      expect(caps.facets.floating_panes.supported).toBe(true);
+      expect(caps.facets.copy_mode_line_numbers.supported).toBe(true);
+      expect(caps.facets.move_table.supported).toBe(true);
+      expect(caps.facets.mouse_default_on.supported).toBe(true);
+      const after = readdirSync(tempDir);
+      expect(after).toEqual(before);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

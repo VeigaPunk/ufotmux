@@ -496,21 +496,21 @@ describe("mapButtonActions", () => {
       buttons: ["face.right", "shoulder.r1", "face.bottom", "touchpad.click", "stick.l3", "shoulder.l1"],
     });
     expect(mapButtonActions(snap, target).map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main:0"],
-      ["next-window", "-t", "main:0"],
-      ["last-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
+      ["next-window", "-t", "main"],
+      ["last-window", "-t", "main"],
       ["copy-mode", "-t", "main:0"],
       ["display-message", "-t", "main:0", "bettermux"],
-      ["resize-pane", "-Z", "-t", "main:0"],
+      ["copy-mode", "-t", "main:0"],
     ]);
     expect(
       mapButtonActions(snapshot({ buttons: ["shoulder.l1", "shoulder.r1", "stick.l3"] }), fullTarget).map(
         (a) => a.argv,
       ),
     ).toEqual([
-      ["previous-window", "-t", "main:0"],
-      ["next-window", "-t", "main:0"],
-      ["last-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
+      ["next-window", "-t", "main"],
+      ["last-window", "-t", "main"],
     ]);
   });
 
@@ -529,16 +529,26 @@ describe("mapButtonActions", () => {
       ["display-message", "-t", "main:0", "bettermux"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: ["circle"] }), target).map((a) => a.argv)).toEqual([
+      ["copy-mode", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["face.bottom", "cross", "square"] }), target).map((a) => a.argv)).toEqual([
+      ["display-message", "-t", "main:0", "bettermux"],
       ["resize-pane", "-Z", "-t", "main:0"],
     ]);
-    expect(mapButtonActions(snapshot({ buttons: ["face.bottom", "cross", "square"] }), target)).toHaveLength(1);
     expect(mapButtonActions(snapshot({ buttons: ["square"] }), target).map((a) => a.argv)).toEqual([
-      ["display-message", "-t", "main:0", "bettermux"],
+      ["resize-pane", "-Z", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["triangle"] }), target).map((a) => a.argv)).toEqual([
+      ["split-window", "-h", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["face.left", "face.top"] }), target).map((a) => a.argv)).toEqual([
+      ["resize-pane", "-Z", "-t", "main:0"],
+      ["split-window", "-h", "-t", "main:0"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: ["l1", "r1", "l3"] }), target).map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main:0"],
-      ["next-window", "-t", "main:0"],
-      ["last-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
+      ["next-window", "-t", "main"],
+      ["last-window", "-t", "main"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: [] }), target)).toEqual([]);
   });
@@ -556,7 +566,7 @@ describe("actionsForSnapshot", () => {
     });
     const plan = actionsForSnapshot(snap, target);
     expect(plan.actions.map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
       ["display-message", "-t", "main:0", "bettermux"],
       ["select-pane", "-t", "main:0", "-U"],
       ["select-pane", "-t", "main:0.{top-left}"],
@@ -583,7 +593,7 @@ describe("actionsForSnapshot", () => {
       target,
     );
     expect(leftResize.actions.map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
       ["resize-pane", "-t", "main:0", "-U", "2"],
     ]);
 
@@ -662,6 +672,7 @@ describe("argv invariants", () => {
     "last-window",
     "display-message",
     "copy-mode",
+    "split-window",
     "send-keys",
     "if-shell",
   ]);
@@ -686,7 +697,7 @@ describe("argv invariants", () => {
         windowSize: { width: 80, height: 24 },
       },
     },
-    { snap: snapshot({ buttons: ["dpad.up", "dpad.down", "shoulder.l1", "shoulder.r1", "stick.l3", "touchpad.click", "face.bottom", "face.right"] }) },
+    { snap: snapshot({ buttons: ["dpad.up", "dpad.down", "shoulder.l1", "shoulder.r1", "stick.l3", "touchpad.click", "face.bottom", "face.right", "face.left", "face.top"] }) },
   ];
 
   for (const { snap, opts } of cases) {

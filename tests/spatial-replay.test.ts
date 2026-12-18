@@ -61,7 +61,7 @@ describe("spatial action replay on isolated tmux 3.4 / 3.7", () => {
     expect(counts["tilt"]).toBe(6);
     expect(counts["touch-token"]).toBe(8);
     expect(counts["touch-geometry"]).toBe(3);
-    expect(counts["button"]).toBe(10);
+    expect(counts["button"]).toBe(11);
 
     const commands = new Set(cases.map((item) => item.argv[0]));
     for (const expected of [
@@ -152,9 +152,9 @@ describe("spatial action replay on isolated tmux 3.4 / 3.7", () => {
       ["select-pane", "-t", "main:0", "-D"],
       ["select-pane", "-t", "main:0", "-L"],
       ["select-pane", "-t", "main:0", "-R"],
-      ["previous-window", "-t", "main:0"],
-      ["next-window", "-t", "main:0"],
-      ["last-window", "-t", "main:0"],
+      ["previous-window", "-t", "main"],
+      ["next-window", "-t", "main"],
+      ["last-window", "-t", "main"],
       ["copy-mode", "-t", "main:0"],
       ["display-message", "-t", "main:0", "bettermux"],
       ["resize-pane", "-Z", "-t", "main:0"],

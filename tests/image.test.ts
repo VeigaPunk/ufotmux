@@ -15,7 +15,10 @@ import {
 import { loadSibling } from "../src/paths.ts";
 
 const WORKTREE = resolve(import.meta.dir, "..");
-const TEST_TMP_ROOT = join(WORKTREE, "out", "test-tmp");
+const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+const TEST_TMP_ROOT = TEST_SCRATCH && TEST_SCRATCH !== ""
+  ? TEST_SCRATCH
+  : join(WORKTREE, "out", "test-tmp");
 const SCRIPT_PATH = join(WORKTREE, "scripts", "verify-image.ts");
 const PRIOR_DIR = "/home/vgpnk/Projects/rosebutton-agent/out/opdomp";
 const ROUND2_DIR = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify";

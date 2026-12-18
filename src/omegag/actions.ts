@@ -309,7 +309,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     } catch (error) {
       return fail("exec", (error as Error).message);
     }
-    if (argv.length === 0) return fail("exec", "exec: requires non-empty argv");
+    if (argv.length === 0 || argv[0] === "") return fail("exec", "exec: requires non-empty argv");
     return { ok: true, kind: "exec" };
   }
   if (value.startsWith("sh:")) {
@@ -322,7 +322,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     } catch (error) {
       return fail("hypr", (error as Error).message);
     }
-    if (argv.length === 0) {
+    if (argv.length === 0 || argv[0] === "") {
       return fail("hypr", "hypr: empty argv would spawn bare hyprctl dispatch");
     }
     return { ok: true, kind: "hypr" };
@@ -334,7 +334,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     } catch (error) {
       return fail("tmux", (error as Error).message);
     }
-    if (argv.length === 0) {
+    if (argv.length === 0 || argv[0] === "") {
       return fail("tmux", "tmux: empty argv would spawn bare tmux");
     }
     return { ok: true, kind: "tmux" };

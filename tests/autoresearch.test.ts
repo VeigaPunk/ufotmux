@@ -18,8 +18,13 @@ import {
 } from "../src/autoresearch/run.ts";
 
 const WORKTREE_ROOT = resolve(import.meta.dir, "..");
-const WORKTREE_OUT_TMP = join(WORKTREE_ROOT, "out", "test-tmp");
-const LANE_SCRATCH_TMP = "/fast/scratch/ufotmux/leads/autoresearch/test-tmp";
+const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+const WORKTREE_OUT_TMP = TEST_SCRATCH
+  ? join(TEST_SCRATCH, "autoresearch-out")
+  : join(WORKTREE_ROOT, "out", "test-tmp");
+const LANE_SCRATCH_TMP = TEST_SCRATCH
+  ? join(TEST_SCRATCH, "autoresearch-lane")
+  : "/fast/scratch/ufotmux/leads/autoresearch/test-tmp";
 const CLI_SCRIPT = join(WORKTREE_ROOT, "scripts", "verify-autoresearch.ts");
 
 const createdDirs: string[] = [];
@@ -251,6 +256,16 @@ describe("evaluateAutoresearchEvidence", () => {
     expect(lowerWrong.improved).toBe(false);
   });
 
+  test("defaults direction from summary.direction", () => {
+    const verdict = evaluateAutoresearchEvidence({
+      summary: cleanSummary({ baselineMetric: 1, bestMetric: 2, direction: "higher" }),
+      commits: [{ hash: "c".repeat(40), paths: ["work/color/index.js"] }],
+    });
+    expect(verdict.improved).toBe(true);
+    expect(verdict.ok).toBe(true);
+    expect(checkOf(verdict, "improved")?.detail).toContain("higher is better");
+  });
+
   test("fails when commits touch frozen paths or escape via ..", () => {
     const bench = evaluateAutoresearchEvidence({
       summary: cleanSummary(),
@@ -293,6 +308,14 @@ describe("evaluateAutoresearchEvidence", () => {
     expect(required.ok).toBe(false);
     expect(checkOf(required, "commits")?.ok).toBe(false);
     expect(checkOf(required, "commitScope")?.ok).toBe(false);
+
+    const emptyPathCommit = evaluateAutoresearchEvidence({
+      summary: cleanSummary(),
+      commits: [{ hash: "e".repeat(40), paths: [] }],
+    });
+    expect(emptyPathCommit.ok).toBe(false);
+    expect(checkOf(emptyPathCommit, "commits")?.ok).toBe(true);
+    expect(checkOf(emptyPathCommit, "commitScope")?.ok).toBe(false);
   });
 });
 

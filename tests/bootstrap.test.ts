@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { TMUX_FACET_NAMES } from "../src/contracts.ts";
 import type { BindingPlan, BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
@@ -678,8 +678,8 @@ if (LIVE_BINS.length === 0) {
 for (const entry of LIVE_BINS) {
   test(`applyConfigToServer applies and verifies config on tmux ${entry.version}`, async () => {
     mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `live-${entry.version.replace(".", "")}-`));
-    const socket = `bm${entry.version.replace(".", "")}-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `l${entry.version.replace(".", "")}-`));
+    const socket = `b${entry.version.replace(".", "")}-${process.pid}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
     try {
@@ -733,8 +733,8 @@ for (const entry of LIVE_BINS) {
 
   test(`applyConfigToServer reports invalid config on tmux ${entry.version}`, async () => {
     mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `bad-${entry.version.replace(".", "")}-`));
-    const socket = `bmbad${entry.version.replace(".", "")}-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `x${entry.version.replace(".", "")}-`));
+    const socket = `x${entry.version.replace(".", "")}-${process.pid}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
     try {

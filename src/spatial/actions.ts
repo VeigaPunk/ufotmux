@@ -530,7 +530,7 @@ export function mapTouchAction(
 interface ButtonMapping {
   readonly id: string;
   readonly names: readonly string[];
-  readonly build: (win: string) => TmuxAction;
+  readonly build: (win: string, session: string) => TmuxAction;
 }
 
 interface MappedButton {
@@ -541,14 +541,16 @@ interface MappedButton {
 /**
  * Safe non-destructive button table (fixed order, independent of snapshot.buttons order):
  *   dpad.up/down/left/right -> select-pane -t <win> -U/-D/-L/-R
- *   shoulder.l1            -> previous-window -t <session>:<window>
- *   shoulder.r1            -> next-window -t <session>:<window>
- *   stick.l3               -> last-window -t <session>:<window>
+ *   shoulder.l1            -> previous-window -t <session>
+ *   shoulder.r1            -> next-window -t <session>
+ *   stick.l3               -> last-window -t <session>
  *   touchpad.click         -> copy-mode -t <win>
  *   face.bottom            -> display-message -t <win> bettermux
- *   face.right             -> resize-pane -Z -t <win>
- * Aliases: dpad_up/...; l1/r1; l3; touchpad; face.bottom also accepts cross/square;
- * face.right also accepts circle. Documented canonical names match spatial-core.
+ *   face.right             -> copy-mode -t <win>
+ *   face.left              -> resize-pane -Z -t <win>
+ *   face.top               -> split-window -h -t <win>
+ * Aliases: dpad_up/...; l1/r1; l3; touchpad; cross/circle/square/triangle map to the
+ * matching face.* controls and match omegag default button mappings.
  */
 const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   {
@@ -574,17 +576,19 @@ const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   {
     id: "shoulder.l1",
     names: ["shoulder.l1", "l1"],
-    build: (win) => makeAction(["previous-window", "-t", win], "button shoulder.l1 -> previous-window"),
+    build: (_win, session) =>
+      makeAction(["previous-window", "-t", session], "button shoulder.l1 -> previous-window"),
   },
   {
     id: "shoulder.r1",
     names: ["shoulder.r1", "r1"],
-    build: (win) => makeAction(["next-window", "-t", win], "button shoulder.r1 -> next-window"),
+    build: (_win, session) =>
+      makeAction(["next-window", "-t", session], "button shoulder.r1 -> next-window"),
   },
   {
     id: "stick.l3",
     names: ["stick.l3", "l3"],
-    build: (win) => makeAction(["last-window", "-t", win], "button stick.l3 -> last-window"),
+    build: (_win, session) => makeAction(["last-window", "-t", session], "button stick.l3 -> last-window"),
   },
   {
     id: "touchpad.click",
@@ -593,14 +597,24 @@ const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   },
   {
     id: "face.bottom",
-    names: ["face.bottom", "cross", "square"],
+    names: ["face.bottom", "cross"],
     build: (win) =>
       makeAction(["display-message", "-t", win, "bettermux"], "button face.bottom -> display-message bettermux"),
   },
   {
     id: "face.right",
     names: ["face.right", "circle"],
-    build: (win) => makeAction(["resize-pane", "-Z", "-t", win], "button face.right -> toggle zoom"),
+    build: (win) => makeAction(["copy-mode", "-t", win], "button face.right -> copy-mode"),
+  },
+  {
+    id: "face.left",
+    names: ["face.left", "square"],
+    build: (win) => makeAction(["resize-pane", "-Z", "-t", win], "button face.left -> toggle zoom"),
+  },
+  {
+    id: "face.top",
+    names: ["face.top", "triangle"],
+    build: (win) => makeAction(["split-window", "-h", "-t", win], "button face.top -> split-window -h"),
   },
 ];
 
@@ -608,10 +622,11 @@ function mappedButtons(snapshot: SpatialSnapshot, target: SpatialActionTarget): 
   const active = new Set(snapshot.buttons ?? []);
   if (active.size === 0) return [];
   const win = paneWindow(target);
+  const session = target.session;
   const mapped: MappedButton[] = [];
   for (const mapping of BUTTON_MAPPINGS) {
     if (mapping.names.some((name) => active.has(name))) {
-      mapped.push({ id: mapping.id, action: mapping.build(win) });
+      mapped.push({ id: mapping.id, action: mapping.build(win, session) });
     }
   }
   return mapped;

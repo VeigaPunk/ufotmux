@@ -390,6 +390,8 @@ export async function buildSpatialReplayCases(
     "touchpad.click",
     "face.bottom",
     "face.right",
+    "face.left",
+    "face.top",
   ]) {
     add("button", `button ${button}`, syntheticSnapshot({ buttons: [button] }));
   }

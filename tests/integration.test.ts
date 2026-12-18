@@ -5,7 +5,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "../src/paths.ts";
 import { extraOptionLines } from "../src/assemble.ts";
@@ -18,11 +18,11 @@ import {
   readFixtureRaw,
 } from "../src/tmux/index.ts";
 import { emitThemeLines, lightbarRgb, themeFromColor, themeFromImage } from "../src/theme/index.ts";
-import { applyConfigToServer, renderConfig } from "../src/bootstrap/index.ts";
+import { applyConfigToServer, normalizeBindingKey, renderConfig } from "../src/bootstrap/index.ts";
 import { snapshotFromFixture } from "../src/spatial/index.ts";
-import { actionsForSnapshot } from "../src/spatial/actions.ts";
+import { actionsForSnapshot, mapButtonActions } from "../src/spatial/actions.ts";
 import { SpatialActionPlanner } from "../src/spatial/plan.ts";
-import { emitOmegaGConfig } from "../src/omegag/index.ts";
+import { emitOmegaGConfig, omegaGTmuxAction, validateOmegaGAction } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import { evaluateAutoresearchEvidence } from "../src/autoresearch/index.ts";
 import type { TmuxProbeRaw } from "../src/contracts.ts";
@@ -33,6 +33,43 @@ const OUT_TMP = resolve(REPO_ROOT, "out", "int-tmp");
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
 const TMUX_38 = "/usr/bin/tmux";
+const RED_SQUARE_PROMPT =
+  "A solid vivid red square filling the entire frame, flat pure red #ff0000, minimal geometric graphic, no text, no border.";
+const RED_SQUARE_SHA256 = "af7b30646793e1fd8c3b28a594e2b6480f7a82127dc6793b5f6be1d90e1ba8d1";
+const EXPECTED_APPLIED_KEYS = ["c", "x", "z", "v", "h", "n", "p", "[", "r", "q", "Escape"];
+const EXPECTED_OPTION_NAMES: Record<"3.4" | "3.7" | "3.8", string[]> = {
+  "3.4": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "status-style",
+  ],
+  "3.7": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "prompt-command-cursor-style",
+    "prompt-cursor-colour",
+    "prompt-cursor-style",
+    "status-style",
+  ],
+  "3.8": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "prompt-command-cursor-colour",
+    "prompt-command-cursor-style",
+    "prompt-cursor-colour",
+    "prompt-cursor-style",
+    "status-style",
+  ],
+};
 
 afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
@@ -90,11 +127,12 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
 
       const options = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
       const themeLines = emitThemeLines(theme, caps);
+      const optionLines = extraOptionLines(options.lines, themeLines.lines);
       const config = renderConfig({
         capabilities: caps,
         dictionary,
         themeLines: themeLines.lines,
-        optionLines: extraOptionLines(options.lines, themeLines.lines),
+        optionLines,
       });
 
       const known = optionNames(version);
@@ -102,6 +140,13 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
       expect(used.length).toBeGreaterThan(4);
       expect(used.filter((name) => !known.has(name))).toEqual([]);
       expect(new Set(used).size).toBe(used.length);
+      expect([...used].sort()).toEqual([...EXPECTED_OPTION_NAMES[version]].sort());
+      expect(optionLines).toEqual(
+        version === "3.4" ? [] : ["set -g prompt-command-cursor-style block"],
+      );
+      expect(config.conf.match(/^set -g cursor-colour .*$/gm)).toEqual([
+        `set -g cursor-colour "${theme.roles.fg.hex6}"`,
+      ]);
 
       if (version === "3.4") {
         expect(config.conf).not.toContain("prompt-cursor-");
@@ -118,6 +163,18 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
       }
       expect(config.conf).toContain("unbind-key -a -q -T bettermux");
       expect(config.conf).toMatch(/bind-key -T prefix \S+ switch-client -T bettermux/);
+      const entryMatch = /bind-key -T prefix (\S+) switch-client -T bettermux/.exec(config.conf);
+      expect(entryMatch).not.toBeNull();
+      const entryKey = normalizeBindingKey(entryMatch?.[1] ?? "");
+      const prefixKeys = new Set(
+        dictionary.bindings
+          .filter((binding) => binding.table === "prefix")
+          .flatMap((binding) => [binding.key, binding.canonicalKey])
+          .filter((key): key is string => typeof key === "string" && key !== "")
+          .map(normalizeBindingKey),
+      );
+      expect(prefixKeys.has(entryKey)).toBe(false);
+      expect(config.conflicts).toEqual([]);
       expect(config.conf.endsWith("\n")).toBe(true);
     });
   }
@@ -137,11 +194,8 @@ describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
     ["3.7", TMUX_37, 275],
     ["3.8", TMUX_38, 308],
   ] as const) {
-    test(`probe + apply on tmux ${version}`, async () => {
-      if (!existsSync(bin)) {
-        expect(true).toBe(true);
-        return;
-      }
+    const liveTest = existsSync(bin) ? test : test.skip;
+    liveTest(`probe + apply on tmux ${version}`, async () => {
       const tag = version.replace(".", "");
       const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `p${tag}`) });
       expect(cleaned).toBe(true);
@@ -193,7 +247,7 @@ describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
       const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
       expect(install.ok).toBe(true);
       expect(install.errors).toEqual([]);
-      expect(install.applied.length).toBeGreaterThan(5);
+      expect(install.applied).toEqual(EXPECTED_APPLIED_KEYS);
       const uid = typeof process.getuid === "function" ? process.getuid() : 0;
       expect(existsSync(join(tmpdir, `tmux-${uid}`, socket))).toBe(false);
     });
@@ -233,6 +287,21 @@ describe("spatial + omegag pipeline", () => {
     expect(planner.update(noseUp, { target }).actions.length).toBeGreaterThan(0);
     expect(planner.update(noseUp, { target }).actions).toEqual([]);
 
+    const fixtureFiles = readdirSync(fixtures)
+      .filter((name) => name.endsWith(".hex") && name !== "calibration.hex")
+      .sort();
+    let spatialActionCount = 0;
+    for (const file of fixtureFiles) {
+      const snapshot = await snapshotFromFixture(join(fixtures, file));
+      for (const action of actionsForSnapshot(snapshot, target).actions) {
+        const encoded = omegaGTmuxAction(action.argv);
+        const validation = validateOmegaGAction(encoded);
+        expect(validation.ok, `${file}: ${encoded}: ${validation.error ?? ""}`).toBe(true);
+        spatialActionCount += 1;
+      }
+    }
+    expect(spatialActionCount).toBeGreaterThan(0);
+
     const theme = themeFromColor("#1e90ff");
     const omegag = emitOmegaGConfig({ session: "main", window: "main:0", prefix: "C-Space", theme, lightbar: lightbarRgb(theme) });
     expect(omegag.toml).toContain("prefix = 'Ctrl+Space'");
@@ -242,6 +311,51 @@ describe("spatial + omegag pipeline", () => {
     expect(omegag.toml).toContain("-t main:0");
     expect(omegag.toml).toContain("[lightbar]");
     expect(omegag.warnings.filter((w) => w.includes("unknown button key"))).toEqual([]);
+
+    const parsedToml = Bun.TOML.parse(omegag.toml) as {
+      buttons?: Record<string, string>;
+      tmux?: Record<string, unknown>;
+      lightbar?: Record<string, number>;
+    };
+    expect(Object.keys(parsedToml.buttons ?? {})).toHaveLength(42);
+    expect(parsedToml.tmux).toEqual({ auto_detect: false, prefix: "Ctrl+Space" });
+    expect(parsedToml.lightbar).toEqual({
+      r: theme.base.rgb[0],
+      g: theme.base.rgb[1],
+      b: theme.base.rgb[2],
+    });
+
+    const buttonPairs: [string, string][] = [
+      ["cross", "cross"],
+      ["face.bottom", "cross"],
+      ["circle", "circle"],
+      ["face.right", "circle"],
+      ["square", "square"],
+      ["face.left", "square"],
+      ["triangle", "triangle"],
+      ["face.top", "triangle"],
+      ["l1", "l1"],
+      ["shoulder.l1", "l1"],
+      ["r1", "r1"],
+      ["shoulder.r1", "r1"],
+      ["l3", "l3"],
+      ["stick.l3", "l3"],
+      ["touchpad", "touchpad"],
+      ["touchpad.click", "touchpad"],
+      ["dpad_up", "dpad_up"],
+      ["dpad.up", "dpad_up"],
+      ["dpad_down", "dpad_down"],
+      ["dpad.down", "dpad_down"],
+      ["dpad_left", "dpad_left"],
+      ["dpad.left", "dpad_left"],
+      ["dpad_right", "dpad_right"],
+      ["dpad.right", "dpad_right"],
+    ];
+    for (const [spatialButton, omegagKey] of buttonPairs) {
+      const actions = mapButtonActions({ ...rest, buttons: [spatialButton] }, target);
+      expect(actions.length, spatialButton).toBe(1);
+      expect(omegaGTmuxAction(actions[0]!.argv)).toBe(parsedToml.buttons?.[omegagKey]);
+    }
   });
 
   test("themeFromImage reads a PNG pixel and yields a valid theme", async () => {
@@ -267,16 +381,23 @@ describe("spatial + omegag pipeline", () => {
 
 describe("image verification on surviving real opdomp artifacts", () => {
   const png = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png";
-  test("verify red-square.png", async () => {
-    if (!existsSync(png)) {
-      expect(true).toBe(true);
-      return;
-    }
-    const result = await verifyGeneratedImage({ pngPath: png, expected: { color: [255, 0, 0], tolerance: 32 } });
+  test.skipIf(!existsSync(png))("verify red-square.png", async () => {
+    const result = await verifyGeneratedImage({
+      pngPath: png,
+      expected: {
+        color: [255, 0, 0],
+        tolerance: 32,
+        model: "gpt-image-2.6-flare",
+        prompt: RED_SQUARE_PROMPT,
+      },
+    });
     expect(result.ok).toBe(true);
     expect(result.metrics.width).toBe(1024);
     expect(result.metrics.height).toBe(1024);
+    expect(result.metrics.sha256).toBe(RED_SQUARE_SHA256);
+    expect(result.metrics.center).toEqual([246, 2, 3, 255]);
     expect(result.metrics.inToleranceFraction).toBeGreaterThanOrEqual(0.95);
+    expect(result.checks.some((check) => check.name === "sidecar.request.prompt" && check.ok)).toBe(true);
   });
 });
 
@@ -392,6 +513,23 @@ describe("autoresearch evidence contract", () => {
     expect(overridden.ok).toBe(false);
     expect(overridden.verdict?.improved).toBe(false);
   });
+
+  test("CLI offline verify-autoresearch honors summary direction higher", () => {
+    mkdirSync(TMP, { recursive: true });
+    const repoDir = makeEvidenceRepo("autoresearch-offline-higher-repo");
+    const summaryPath = join(TMP, "summary-higher.json");
+    writeFileSync(
+      summaryPath,
+      JSON.stringify({ ...clean, direction: "higher", baselineMetric: 80, bestMetric: 100 }),
+    );
+    const result = runCli(["verify-autoresearch", "--summary", summaryPath, "--commits-from", repoDir, "--json"]);
+    expect(result.status).toBe(0);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.verdict.improved).toBe(true);
+    const improved = parsed.verdict.checks.find((check: { name: string }) => check.name === "improved");
+    expect(improved?.detail).toContain("higher is better");
+  });
 });
 
 describe("CLI smoke tests", () => {
@@ -448,14 +586,18 @@ describe("CLI smoke tests", () => {
     expect(omegag.toml).toContain("[buttons]");
   });
 
-  test("verify-image CLI on surviving artifact", () => {
-    const png = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png";
-    if (!existsSync(png)) {
-      expect(true).toBe(true);
-      return;
-    }
-    const result = runCli(["verify-image", "--png", png, "--color", "ff0000", "--json"]);
-    expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout).ok).toBe(true);
-  });
+  test.skipIf(!existsSync("/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png"))(
+    "verify-image CLI on surviving artifact",
+    () => {
+      const png = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png";
+      const result = runCli(["verify-image", "--png", png, "--color", "ff0000", "--json"]);
+      expect(result.status).toBe(0);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.ok).toBe(true);
+      expect(parsed.metrics.sha256).toBe(RED_SQUARE_SHA256);
+      expect(
+        parsed.checks.some((check: { name: string; ok: boolean }) => check.name === "sidecar.output.sha256" && check.ok),
+      ).toBe(true);
+    },
+  );
 });
