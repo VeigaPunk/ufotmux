@@ -83,9 +83,55 @@ export function themeColorFromText(text: string): ThemeColor {
   return themeColorFromParsed(parsed.color);
 }
 
-/** Build a `ThemeColor` from 8-bit sRGB channels (alpha defaults to opaque 255). */
+const RGBA_CHANNELS = ["r", "g", "b", "a"] as const;
+
+type RgbaChannel = (typeof RGBA_CHANNELS)[number];
+
+function describeRgbaValue(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+function requireRgbaChannel(channel: RgbaChannel, value: unknown): asserts value is number {
+  if (typeof value !== "number") {
+    const kind = value === null ? "null" : typeof value;
+    throw new TypeError(
+      `themeColorFromRgba8: channel ${channel} must be a number, got ${kind} (${describeRgbaValue(value)})`,
+    );
+  }
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0 || value > 255) {
+    throw new RangeError(
+      `themeColorFromRgba8: channel ${channel} must be a finite integer in 0..255, got ${String(value)}`,
+    );
+  }
+}
+
+/**
+ * Build a `ThemeColor` from 8-bit sRGB channels.
+ *
+ * Each of `r`, `g`, `b` and `a` must be a primitive number that is a finite
+ * integer in 0..255: any other type (`string`, `null`, `undefined`, objects,
+ * etc.) throws `TypeError`, and any invalid numeric value (NaN, Infinity,
+ * fractions, negatives, values above 255) throws `RangeError`. `a` defaults to
+ * opaque 255 when omitted.
+ *
+ * Alpha is validated but dropped by the `ThemeColor` contract: its formats
+ * carry no alpha channel, so `a` values 0..255 (0, 128 and 255 included) all
+ * produce the same `hex6` and tmux notation.
+ */
 export function themeColorFromRgba8(r: number, g: number, b: number, a = 255): ThemeColor {
-  return themeColorFromParsed(colorCore.fromRgba8(r, g, b, a));
+  // With a default parameter, an explicit `undefined` fourth argument becomes
+  // 255; read the raw argument so explicit `undefined` is still rejected.
+  const alphaValue: unknown = arguments.length >= 4 ? arguments[3] : 255;
+  const channels: readonly unknown[] = [r, g, b, alphaValue];
+  for (const [index, channel] of RGBA_CHANNELS.entries()) {
+    requireRgbaChannel(channel, channels[index]);
+  }
+  return themeColorFromParsed(colorCore.fromRgba8(r, g, b, alphaValue as number));
 }
 
 /**

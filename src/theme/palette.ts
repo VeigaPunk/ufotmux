@@ -92,6 +92,18 @@ function deriveAlert(bgRgb: Rgb): Rgb {
   return WHITE;
 }
 
+/**
+ * Assemble a theme from its source label and resolved base colour.
+ *
+ * `bg` is the base when its luminance is below 0.15, otherwise the base
+ * darkened 70%. `fg` lightens toward white until it reaches 7:1 against `bg`
+ * (falling back to `#f5f5f5`). `muted` mixes 45% of the base toward `bg`,
+ * except when `bg` and the base have identical RGB (dark base where `bg` is
+ * the base), where mixing toward `bg` would collapse `muted` onto `bg`; in
+ * that case `muted` mixes 45% of the base toward `fg` instead.
+ * `accent` is the base, and `alert` starts at `#e63946` (then `#ff6b6b`, then
+ * progressively lighter) until it reaches 4.5:1 against `bg`.
+ */
 function buildTheme(source: string, base: ThemeColor): ThemeModel {
   const baseRgb: Rgb = [base.rgb[0], base.rgb[1], base.rgb[2]];
   const bgIsBase = relativeLuminance(baseRgb) < 0.15;
@@ -101,7 +113,9 @@ function buildTheme(source: string, base: ThemeColor): ThemeModel {
   const bgRgb: Rgb = [bg.rgb[0], bg.rgb[1], bg.rgb[2]];
 
   const fgRgb = deriveForeground(baseRgb, bgRgb);
-  const mutedRgb = mix(baseRgb, bgRgb, 0.45);
+  const bgEqualsBase =
+    baseRgb[0] === bgRgb[0] && baseRgb[1] === bgRgb[1] && baseRgb[2] === bgRgb[2];
+  const mutedRgb = bgEqualsBase ? mix(baseRgb, fgRgb, 0.45) : mix(baseRgb, bgRgb, 0.45);
   const alertRgb = deriveAlert(bgRgb);
 
   const roles: ThemeRoles = {
@@ -129,8 +143,10 @@ function buildTheme(source: string, base: ThemeColor): ThemeModel {
  * `bg` is the base itself when its luminance is below 0.15, otherwise the base
  * darkened 70%. `fg` lightens toward white until it reaches 7:1 against `bg`
  * (or falls back to `#f5f5f5`), `accent` is the base, `muted` mixes 45% of the
- * base toward `bg`, and `alert` starts at `#e63946` (then `#ff6b6b`, then
- * progressively lighter) until it reaches 4.5:1 against `bg`.
+ * base toward `bg` (or toward `fg` when `bg` and the base have identical RGB,
+ * so `muted` never collapses onto `bg`), and `alert` starts at `#e63946`
+ * (then `#ff6b6b`, then progressively lighter) until it reaches 4.5:1
+ * against `bg`.
  */
 export function themeFromColor(input: string): ThemeModel {
   const base = themeColorFromText(input);
