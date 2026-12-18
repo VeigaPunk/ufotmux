@@ -7,7 +7,8 @@
   "scripts": {
     "test": "bun test",
     "cli": "bun bin/bettermux.ts",
-    "verify": "bun scripts/verify-all.ts"
+    "verify": "bun scripts/verify-all.ts",
+    "verify:theme": "bun scripts/verify-theme.ts"
   },
   "engines": {
     "node": ">=24"
