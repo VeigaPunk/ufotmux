@@ -891,4 +891,38 @@ for (const entry of LIVE_BINS) {
       expect(readdirSync(ctx.tmpdir)).toEqual([`tmux-${ctx.uid}`]);
     });
   });
+
+  test(`applyConfigToServer rejects an unbound prefix entry on tmux ${entry.version}`, async () => {
+    mkdirSync(SCRATCH_ROOT, { recursive: true });
+    const versionTag = entry.version.replace(".", "");
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `p${versionTag}-`));
+    const socket = `bmp${versionTag}-${randomBytes(3).toString("hex")}`;
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const socketFile = join(tmpdir, `tmux-${uid}`, socket);
+    try {
+      const conf =
+        [
+          "unbind-key -a -T bettermux",
+          "bind-key -T bettermux c new-window",
+          "bind-key -T bettermux x kill-pane",
+          "bind-key -T prefix a switch-client -T bettermux",
+          "unbind-key -T prefix a",
+        ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket,
+        tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.errors).toContain("prefix binding not applied: a");
+      expect(result.applied).toEqual(["c", "x"]);
+      expect(existsSync(socketFile)).toBe(false);
+      expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
+    } finally {
+      rmSync(tmpdir, { recursive: true, force: true });
+    }
+  });
 }

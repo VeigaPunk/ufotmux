@@ -801,6 +801,38 @@ describe("live probe", () => {
     }
   });
 
+  test("does not silently override an over-long BETTERMUX_PROBE_TMPDIR", async () => {
+    const root = liveTempDir();
+    const tempDir = join(root, "x".repeat(60));
+    const previous = process.env.BETTERMUX_PROBE_TMPDIR;
+    process.env.BETTERMUX_PROBE_TMPDIR = tempDir;
+    try {
+      await expect(probeTmux(BIN_34)).rejects.toThrow(/90-byte limit/);
+      expect(existsSync(tempDir)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.BETTERMUX_PROBE_TMPDIR;
+      else process.env.BETTERMUX_PROBE_TMPDIR = previous;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!existsSync(BIN_34))("removes a probe-created temp root after cleanup", async () => {
+    const root = liveTempDir();
+    const tempDir = join(root, "fresh");
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const previewTmpDir = join(tempDir, `tmux-${process.pid}-00`);
+    const socketPath = join(previewTmpDir, `tmux-${uid}`, `bm-${process.pid}-00`);
+    try {
+      if (Buffer.byteLength(previewTmpDir) > 90 || Buffer.byteLength(socketPath) > 107) return;
+      rmSync(tempDir, { recursive: true, force: true });
+      const { cleaned } = await probeTmux(BIN_34, { tempDir });
+      expect(cleaned).toBe(true);
+      expect(existsSync(tempDir)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test.skipIf(!existsSync(BIN_34))("tmux 3.4 isolated probe", async () => {
     const tempDir = liveTempDir();
     try {

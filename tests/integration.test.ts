@@ -254,6 +254,51 @@ describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
   }
 });
 
+describe("CLI live bootstrap apply across tmux 3.4 / 3.7 / 3.8", () => {
+  for (const { version, bin } of [
+    { version: "3.4", bin: TMUX_34 },
+    { version: "3.7", bin: TMUX_37 },
+    { version: "3.8", bin: TMUX_38 },
+  ]) {
+    test(`bootstrap --tmux-bin ${version} --apply --json`, () => {
+      if (!existsSync(bin)) {
+        expect(true).toBe(true);
+        return;
+      }
+      const versionTag = version.replace(".", "");
+      const tmpdir = join(TMP, `cli-apply-${versionTag}`);
+      rmSync(tmpdir, { recursive: true, force: true });
+      mkdirSync(tmpdir, { recursive: true });
+      const socket = `bmcli${versionTag}-${process.pid}`;
+      const result = runCli([
+        "bootstrap",
+        "--tmux-bin",
+        bin,
+        "--temp-dir",
+        TMP,
+        "--color",
+        "#1e90ff",
+        "--apply",
+        "--tmpdir",
+        tmpdir,
+        "--socket",
+        socket,
+        "--json",
+      ]);
+      expect(result.status).toBe(0);
+      const payload = JSON.parse(result.stdout);
+      expect(payload.ok).toBe(true);
+      expect(payload.install.ok).toBe(true);
+      expect(payload.install.applied.length).toBe(11);
+      expect(payload.install.errors).toEqual([]);
+      expect(payload.cleaned).toBe(true);
+      const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+      expect(existsSync(join(tmpdir, `tmux-${uid}`, socket))).toBe(false);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
+    });
+  }
+});
+
 describe("spatial + omegag pipeline", () => {
   test("fixtures map to deterministic tmux actions and omegag config", async () => {
     const fixtures = join(REPO_ROOT, "src", "spatial", "fixtures");

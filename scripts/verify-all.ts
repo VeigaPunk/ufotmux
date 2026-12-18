@@ -4,8 +4,8 @@
  * Runs:
  *  1. fixture pipeline for tmux 3.4 / 3.7 / 3.8 (capabilities, dictionary,
  *     theme, option gating, config rendering, option-name safety);
- *  2. live isolated probes + bootstrap apply on the built tmux 3.4 / 3.7
- *     binaries and host tmux 3.8 when present, including raw fixture parity;
+ *  2. live isolated probes + bootstrap apply on the built tmux 3.4 / 3.7 / 3.8
+ *     binaries (host tmux 3.8) when present, including raw fixture parity;
  *  3. DualSense fixture -> spatial actions -> omegag TOML pipeline;
  *  4. pixel/sidecar verification of surviving real opdomp_image artifacts when present;
  *  5. optional offline verification of an autoresearch summary + git history.
@@ -247,13 +247,16 @@ async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   );
 }
 
-async function liveChecks(version: FixtureTmuxVersion, bin: string, expectedBindings: number): Promise<void> {
+async function liveChecks(version: FixtureTmuxVersion, bin: string): Promise<void> {
   if (!existsSync(bin)) {
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
   const tag = version.replace(".", "");
   const tempDir = join(TEMP_ROOT, `p${tag}`);
+  const counts = COUNTS[version];
+  const expectCursor = version !== "3.4";
+  const expect38 = version === "3.8";
   const { raw, cleaned } = await probeTmux(bin, { tempDir });
   const actual = normalizeEnvSensitiveRaw(raw);
   const fixture = normalizeEnvSensitiveRaw(readFixtureRaw(version));
@@ -291,9 +294,20 @@ async function liveChecks(version: FixtureTmuxVersion, bin: string, expectedBind
     `decrqss=${JSON.stringify(caps.probes.decrqss.replyHex)} decrqm=${JSON.stringify(caps.probes.decrqm12.replyHex)}`,
   );
   check(
+    `live-${version}-facets`,
+    caps.facets.prompt_cursor_options?.supported === expectCursor &&
+      caps.facets.prompt_command_cursor_colour?.supported === expect38 &&
+      caps.facets.move_table?.supported === expect38,
+    `prompt_cursor_options=${caps.facets.prompt_cursor_options?.supported} prompt_command_cursor_colour=${caps.facets.prompt_command_cursor_colour?.supported} move_table=${caps.facets.move_table?.supported}`,
+  );
+  check(
     `live-${version}-dictionary`,
-    dictionary.bindings.length === expectedBindings && dictionary.bindingErrors === 0 && dictionary.issueCount === 0,
-    `${dictionary.bindings.length} bindings, errors=${dictionary.bindingErrors}, issues=${dictionary.issueCount}`,
+    dictionary.bindings.length === counts.bindings &&
+      Object.keys(dictionary.tables).length === counts.tables &&
+      caps.commands.length === counts.commands &&
+      dictionary.bindingErrors === 0 &&
+      dictionary.issueCount === 0,
+    `${dictionary.bindings.length} bindings / ${Object.keys(dictionary.tables).length} tables / ${caps.commands.length} commands, errors=${dictionary.bindingErrors}, issues=${dictionary.issueCount}`,
   );
   const theme = themeFromColor("#1e90ff");
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
@@ -710,19 +724,19 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const json = argv.includes("--json");
-  for (const version of ["3.4", "3.7", "3.8"] as const) await fixtureChecks(version);
   try {
-    await liveChecks("3.4", TMUX_34, 260);
-    await liveChecks("3.7", TMUX_37, 275);
-    await liveChecks("3.8", TMUX_38, 308);
+    for (const version of ["3.4", "3.7", "3.8"] as const) await fixtureChecks(version);
+    await liveChecks("3.4", TMUX_34);
+    await liveChecks("3.7", TMUX_37);
+    await liveChecks("3.8", TMUX_38);
+    await bridgeChecks();
+    await spatialAndOmegaGChecks();
+    await spatialReplayChecks();
+    await imageChecks();
+    await autoresearchChecks(argv);
   } finally {
     rmSync(VERIFY_TMP, { recursive: true, force: true });
   }
-  await bridgeChecks();
-  await spatialAndOmegaGChecks();
-  await spatialReplayChecks();
-  await imageChecks();
-  await autoresearchChecks(argv);
 
   const failed = checks.filter((c) => !c.ok);
   const report = { schema: "bettermux-verify-all-v1", ok: failed.length === 0, total: checks.length, failed: failed.length, checks };

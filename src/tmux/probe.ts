@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TmuxProbeRaw } from "../contracts";
 
@@ -29,6 +30,8 @@ const DEFAULT_TIMEOUT_MS = 3000;
 const MAX_TMUX_TMPDIR_BYTES = 90;
 const MAX_SOCKET_PATH_BYTES = 107;
 const CURSOR_POLL_MS = 3000;
+// Conservative fixed-width suffix estimate for default fallback selection before mkdir.
+const ESTIMATED_SUFFIX_BYTES = 12;
 
 const CURSOR_SCRIPT = String.raw`import os, select, sys, time, tty
 
@@ -217,6 +220,65 @@ async function cleanupIsolatedServer(
   return ok && serverGone && filesGone;
 }
 
+function worstCasePaths(tempRoot: string, uid: number): { tmuxTmpDir: string; socketPath: string } {
+  const suffix = "x".repeat(ESTIMATED_SUFFIX_BYTES);
+  const tmuxTmpDir = join(tempRoot, `tmux-${suffix}`);
+  return { tmuxTmpDir, socketPath: join(tmuxTmpDir, `tmux-${uid}`, `bm-${suffix}`) };
+}
+
+function defaultTempRootCandidates(): string[] {
+  const rawCandidates = [join(process.cwd(), "out", "probe-tmp")];
+  const xdgRuntime = process.env.XDG_RUNTIME_DIR;
+  if (xdgRuntime !== undefined && xdgRuntime.trim() !== "") {
+    rawCandidates.push(join(xdgRuntime, "bettermux-probe"));
+  }
+  rawCandidates.push(join(tmpdir(), "bettermux-probe"));
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const raw of rawCandidates) {
+    const candidate = resolve(raw);
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      candidates.push(candidate);
+    }
+  }
+  return candidates;
+}
+
+function selectTempRoot(explicitInput: string | undefined): string {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  if (explicitInput !== undefined) {
+    const root = resolve(explicitInput);
+    const previewTmpDir = join(root, `tmux-${randomSuffix()}`);
+    const previewBytes = Buffer.byteLength(previewTmpDir, "utf8");
+    if (previewBytes > MAX_TMUX_TMPDIR_BYTES) {
+      throw new Error(
+        `TMUX_TMPDIR path is ${previewBytes} bytes, exceeding the ${MAX_TMUX_TMPDIR_BYTES}-byte limit: ${previewTmpDir}`,
+      );
+    }
+    return root;
+  }
+  const rejected: string[] = [];
+  for (const root of defaultTempRootCandidates()) {
+    const worst = worstCasePaths(root, uid);
+    const tmuxBytes = Buffer.byteLength(worst.tmuxTmpDir, "utf8");
+    const socketBytes = Buffer.byteLength(worst.socketPath, "utf8");
+    if (tmuxBytes <= MAX_TMUX_TMPDIR_BYTES && socketBytes <= MAX_SOCKET_PATH_BYTES) return root;
+    rejected.push(`${root} (tmux tmpdir ${tmuxBytes}B, socket ${socketBytes}B)`);
+  }
+  throw new Error(
+    `No default probe temporary directory fits tmux limits: TMUX_TMPDIR path is limited to ${MAX_TMUX_TMPDIR_BYTES} bytes and tmux socket path is limited to ${MAX_SOCKET_PATH_BYTES} bytes; candidates: ${rejected.join("; ")}; pass --temp-dir <short-dir> or set BETTERMUX_PROBE_TMPDIR`,
+  );
+}
+
+function removeEmptyDir(dir: string): void {
+  try {
+    rmdirSync(dir);
+  } catch {
+    // Best-effort removal of a probe-created temp root; non-empty or missing dirs are expected.
+  }
+}
+
 /**
  * Probe a tmux binary on a fresh isolated server (`TMUX_TMPDIR`, unique `-L` socket,
  * `-f /dev/null`). Never touches the default tmux server; always kills the server, unlinks
@@ -224,27 +286,14 @@ async function cleanupIsolatedServer(
  */
 export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promise<ProbeResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const tempRootInput =
-    opts.tempDir ?? process.env.BETTERMUX_PROBE_TMPDIR ?? join(process.cwd(), "out", "probe-tmp");
-  const tempRoot = resolve(tempRootInput);
-
-  const previewTmpDir = join(tempRoot, `t-${randomSuffix()}`);
-  const previewBytes = Buffer.byteLength(previewTmpDir, "utf8");
-  if (previewBytes > MAX_TMUX_TMPDIR_BYTES) {
-    throw new Error(
-      `TMUX_TMPDIR path is ${previewBytes} bytes, exceeding the ${MAX_TMUX_TMPDIR_BYTES}-byte limit: ${previewTmpDir}`,
-    );
-  }
+  const envTempRoot = process.env.BETTERMUX_PROBE_TMPDIR;
+  const explicitTempRoot =
+    opts.tempDir ??
+    (envTempRoot !== undefined && envTempRoot.trim() !== "" ? envTempRoot : undefined);
+  const tempRoot = selectTempRoot(explicitTempRoot);
   const tempRootExisted = existsSync(tempRoot);
   mkdirSync(tempRoot, { recursive: true });
-  const removeTempRootIfEmpty = () => {
-    if (tempRootExisted) return;
-    try {
-      rmdirSync(tempRoot);
-    } catch {
-      // Another process created entries in tempRoot; leave it alone.
-    }
-  };
+  const createdTempRoot = !tempRootExisted;
 
   let suffix = "";
   let tmuxTmpDir = "";
@@ -261,14 +310,14 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
     }
   }
   if (tmuxTmpDir === "") {
-    removeTempRootIfEmpty();
+    if (createdTempRoot) removeEmptyDir(tempRoot);
     throw new Error(`Could not create a unique tmux temp dir under ${tempRoot}`);
   }
   const canonicalTmpDir = realpathSync(tmuxTmpDir);
   const canonicalBytes = Buffer.byteLength(canonicalTmpDir, "utf8");
   if (canonicalBytes > MAX_TMUX_TMPDIR_BYTES) {
     rmSync(tmuxTmpDir, { recursive: true, force: true });
-    removeTempRootIfEmpty();
+    if (createdTempRoot) removeEmptyDir(tempRoot);
     throw new Error(
       `TMUX_TMPDIR path is ${canonicalBytes} bytes, exceeding the ${MAX_TMUX_TMPDIR_BYTES}-byte limit: ${canonicalTmpDir}`,
     );
@@ -280,7 +329,7 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
   const socketBytes = Buffer.byteLength(socketPath, "utf8");
   if (socketBytes > MAX_SOCKET_PATH_BYTES) {
     rmSync(tmuxTmpDir, { recursive: true, force: true });
-    removeTempRootIfEmpty();
+    if (createdTempRoot) removeEmptyDir(tempRoot);
     throw new Error(
       `tmux socket path is ${socketBytes} bytes, exceeding the ${MAX_SOCKET_PATH_BYTES}-byte limit: ${socketPath}`,
     );
@@ -393,7 +442,7 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
       serverPid,
       serverStarted,
     );
-    removeTempRootIfEmpty();
+    if (createdTempRoot) removeEmptyDir(tempRoot);
   }
 
   if (raw === undefined) throw new Error("probeTmux failed to collect probe data");

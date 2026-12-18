@@ -55,7 +55,7 @@ interface ExpectedOption {
 const SOCKET_RE = /^[A-Za-z0-9_-]+$/;
 const ERROR_TEXT_RE = /invalid option|unknown command|error/i;
 const DEFAULT_TIMEOUT_MS = 5000;
-const MAX_SOCKET_PATH_BYTES = 100;
+const MAX_SOCKET_PATH_BYTES = 107;
 
 function trimOutput(text: string): string {
   return text.replace(/\s+/g, " ").trim();

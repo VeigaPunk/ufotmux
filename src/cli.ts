@@ -2,10 +2,16 @@
  * Parent-owned CLI for the bettermux deliverable. Wires the eight slices
  * together; slices stay independent and are composed here.
  */
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { stat } from "node:fs/promises";
-import { dirname } from "node:path";
-import type { ImageExpected, SpatialActionTarget, SpatialSnapshot, TmuxCapabilities } from "./contracts.ts";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import type {
+  InstallResult,
+  SpatialActionTarget,
+  SpatialSnapshot,
+  ThemeEmitResult,
+  ThemeModel,
+  TmuxCapabilities,
+} from "./contracts.ts";
 import { extraOptionLines } from "./assemble.ts";
 import {
   deriveCapabilities,
@@ -19,8 +25,8 @@ import { emitThemeLines, lightbarRgb, themeFromColor, themeFromImage } from "./t
 import { applyConfigToServer, renderConfig } from "./bootstrap/index.ts";
 import { snapshotFromFixture } from "./spatial/index.ts";
 import { actionsForSnapshot, formatTmuxArgv } from "./spatial/actions.ts";
-import { emitOmegaGConfig, validateOmegaGAction } from "./omegag/index.ts";
-import { verifyGeneratedImage, type VerifyGeneratedImageInput } from "./image/index.ts";
+import { emitOmegaGConfig } from "./omegag/index.ts";
+import { verifyGeneratedImage } from "./image/index.ts";
 import { runBridgeProbe } from "./bridge/index.ts";
 import {
   evaluateAutoresearchEvidence,
@@ -47,37 +53,75 @@ interface ParsedFlags {
   positionals: string[];
 }
 
-function parseArgs(argv: readonly string[], valueFlags: readonly string[], booleanFlags: readonly string[]): ParsedFlags {
-  const flags: Record<string, string> = {};
-  const booleans = new Set<string>();
-  const positionals: string[] = [];
-  for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index]!;
-    if (!token.startsWith("--")) {
-      positionals.push(token);
-      continue;
-    }
-    const eq = token.indexOf("=");
-    const name = eq >= 0 ? token.slice(2, eq) : token.slice(2);
-    if (booleanFlags.includes(name)) {
-      if (eq >= 0) throw new UsageError(`--${name} takes no value`);
-      booleans.add(name);
-      continue;
-    }
-    if (!valueFlags.includes(name)) throw new UsageError(`unknown option --${name}`);
-    if (eq >= 0) {
-      flags[name] = token.slice(eq + 1);
-    } else {
-      const value = argv[index + 1];
-      if (value === undefined || value === "") throw new UsageError(`--${name} requires a value`);
-      flags[name] = value;
-      index += 1;
-    }
-  }
-  return { flags, booleans, positionals };
+interface ParseArgsOptions {
+  /** Maximum number of positional arguments accepted (default 0). */
+  maxPositionals?: number;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 class UsageError extends Error {}
+
+class HelpRequested extends Error {}
+
+function parseArgs(
+  argv: readonly string[],
+  valueFlags: readonly string[],
+  booleanFlags: readonly string[],
+  options: ParseArgsOptions = {},
+): ParsedFlags {
+  const flags: Record<string, string> = {};
+  const booleans = new Set<string>();
+  const positionals: string[] = [];
+  let help = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index]!;
+    if (token === "--help" || token === "-h") {
+      help = true;
+      continue;
+    }
+    if (token.startsWith("--")) {
+      const eq = token.indexOf("=");
+      const name = eq >= 0 ? token.slice(2, eq) : token.slice(2);
+      if (booleanFlags.includes(name)) {
+        if (eq >= 0) throw new UsageError(`--${name} takes no value`);
+        if (booleans.has(name)) throw new UsageError(`duplicate option --${name}`);
+        booleans.add(name);
+        continue;
+      }
+      if (!valueFlags.includes(name)) throw new UsageError(`unknown option --${name}`);
+      if (Object.hasOwn(flags, name)) throw new UsageError(`duplicate option --${name}`);
+      if (eq >= 0) {
+        const value = token.slice(eq + 1);
+        if (value === "") throw new UsageError(`--${name} requires a value`);
+        flags[name] = value;
+      } else {
+        const value = argv[index + 1];
+        if (value === undefined || value === "" || value.startsWith("--")) {
+          throw new UsageError(`--${name} requires a value`);
+        }
+        flags[name] = value;
+        index += 1;
+      }
+      continue;
+    }
+    if (token.startsWith("-")) throw new UsageError(`unknown option ${token}`);
+    positionals.push(token);
+  }
+  const maxPositionals = options.maxPositionals ?? 0;
+  if (positionals.length > maxPositionals) {
+    const extra = positionals[maxPositionals]!;
+    throw new UsageError(
+      maxPositionals === 0
+        ? `unexpected argument ${JSON.stringify(extra)}`
+        : `unexpected extra argument ${JSON.stringify(extra)} (at most ${maxPositionals} positional argument)`,
+    );
+  }
+  if (help) throw new HelpRequested();
+  return { flags, booleans, positionals };
+}
 
 function parseColorTriple(text: string): [number, number, number] {
   const hex = text.replace(/^#/, "");
@@ -89,32 +133,92 @@ function parseColorTriple(text: string): [number, number, number] {
   ];
 }
 
-function parsePositiveIntegerFlag(flag: string, text: string): number {
-  if (!/^\d+$/.test(text)) {
-    throw new UsageError(`${flag} must be a positive integer, got ${JSON.stringify(text)}`);
-  }
-  const value = Number(text);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new UsageError(`${flag} must be a positive integer, got ${JSON.stringify(text)}`);
+function integerFlag(flag: string, raw: string, min: number, max?: number): number {
+  const expected =
+    max !== undefined
+      ? `an integer ${min}..${max}`
+      : min === 0
+        ? "a non-negative integer"
+        : min === 1
+          ? "a positive integer"
+          : `an integer >= ${min}`;
+  if (!/^\d+$/.test(raw)) throw new UsageError(`${flag} must be ${expected}, got ${JSON.stringify(raw)}`);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || (max !== undefined && value > max)) {
+    throw new UsageError(`${flag} must be ${expected}, got ${JSON.stringify(raw)}`);
   }
   return value;
 }
 
-function parseToleranceFlag(text: string): number {
-  if (!/^\d+$/.test(text)) {
-    throw new UsageError(`--tolerance must be an integer 0-255, got ${JSON.stringify(text)}`);
+function optionalIntegerFlag(
+  flags: Record<string, string>,
+  name: string,
+  min: number,
+  max?: number,
+): number | undefined {
+  const raw = flags[name];
+  return raw === undefined ? undefined : integerFlag(`--${name}`, raw, min, max);
+}
+
+function assertReadableFile(label: string, path: string): void {
+  let info;
+  try {
+    info = statSync(path);
+  } catch (error) {
+    throw new UsageError(`${label} ${JSON.stringify(path)} is not readable: ${errorMessage(error)}`);
   }
-  const value = Number(text);
-  if (!Number.isInteger(value) || value < 0 || value > 255) {
-    throw new UsageError(`--tolerance must be an integer 0-255, got ${JSON.stringify(text)}`);
+  if (!info.isFile()) throw new UsageError(`${label} ${JSON.stringify(path)} is not a regular file`);
+  try {
+    accessSync(path, constants.R_OK);
+  } catch (error) {
+    throw new UsageError(`${label} ${JSON.stringify(path)} is not readable: ${errorMessage(error)}`);
   }
-  return value;
+}
+
+function assertPngFile(path: string): void {
+  let info;
+  try {
+    info = statSync(path);
+  } catch (error) {
+    throw new UsageError(`PNG not found: ${path} (${errorMessage(error)})`);
+  }
+  if (!info.isFile()) throw new UsageError(`PNG not found: ${path} (not a regular file)`);
+}
+
+function parseFixtureVersion(raw: string | undefined): FixtureTmuxVersion | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === "3.4" || raw === "3.7" || raw === "3.8") return raw;
+  throw new UsageError(`--fixture must be one of 3.4, 3.7 or 3.8, got ${JSON.stringify(raw)}`);
+}
+
+function validateTmuxBinFlag(tmuxBin: string): void {
+  if (tmuxBin.trim() === "") throw new UsageError("--tmux-bin requires a non-empty value");
+  if (!tmuxBin.includes("/")) return;
+  let info;
+  try {
+    info = statSync(tmuxBin);
+  } catch (error) {
+    throw new UsageError(`--tmux-bin ${JSON.stringify(tmuxBin)} is not accessible: ${errorMessage(error)}`);
+  }
+  if (!info.isFile()) throw new UsageError(`--tmux-bin ${JSON.stringify(tmuxBin)} is not a regular file`);
+  try {
+    accessSync(tmuxBin, constants.X_OK);
+  } catch (error) {
+    throw new UsageError(`--tmux-bin ${JSON.stringify(tmuxBin)} is not executable: ${errorMessage(error)}`);
+  }
+}
+
+function validateCapabilityFlags(flags: Record<string, string>): FixtureTmuxVersion | undefined {
+  const fixture = parseFixtureVersion(flags.fixture);
+  const tmuxBin = flags["tmux-bin"];
+  if (fixture !== undefined && tmuxBin !== undefined) throw new UsageError("use either --fixture or --tmux-bin, not both");
+  if (tmuxBin !== undefined) validateTmuxBinFlag(tmuxBin);
+  return fixture;
 }
 
 async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise<{ caps: TmuxCapabilities; cleaned?: boolean }> {
-  const fixture = flags.fixture as FixtureTmuxVersion | undefined;
+  const fixture = validateCapabilityFlags(flags);
   const tmuxBin = flags["tmux-bin"];
-  if (fixture !== undefined && tmuxBin !== undefined) throw new UsageError("use either --fixture or --tmux-bin, not both");
   if (fixture !== undefined) {
     const raw = readFixtureRaw(fixture);
     const dictionary = await parseDictionary(raw);
@@ -122,7 +226,17 @@ async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise
   }
   if (tmuxBin !== undefined) {
     const tempDir = flags["temp-dir"];
-    const result = await probeTmux(tmuxBin, tempDir === undefined ? {} : { tempDir });
+    let result;
+    try {
+      result = tempDir !== undefined ? await probeTmux(tmuxBin, { tempDir }) : await probeTmux(tmuxBin);
+    } catch (error) {
+      const message = errorMessage(error);
+      if (/\bENOENT\b|\bEACCES\b|Executable not found in \$PATH/i.test(message)) throw new UsageError(message);
+      if (/TMUX_TMPDIR path is|tmux socket path is|Could not create a unique tmux temp dir/.test(message)) {
+        throw new UsageError(message);
+      }
+      throw error;
+    }
     const dictionary = await parseDictionary(result.raw);
     const caps = deriveCapabilities(result.raw, dictionary);
     caps.tmux.bin = tmuxBin;
@@ -132,27 +246,49 @@ async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise
 }
 
 async function resolveTheme(flags: Record<string, string>, positionals: string[]) {
+  const x = optionalIntegerFlag(flags, "x", 0);
+  const y = optionalIntegerFlag(flags, "y", 0);
   const image = flags.image;
   const colorText = flags.color ?? positionals[0];
-  if (image !== undefined) {
-    const x = flags.x !== undefined ? Number(flags.x) : undefined;
-    const y = flags.y !== undefined ? Number(flags.y) : undefined;
-    return themeFromImage(image, { x, y });
+  let colorTheme: ThemeModel | undefined;
+  if (colorText !== undefined) {
+    try {
+      colorTheme = themeFromColor(colorText);
+    } catch (error) {
+      throw new UsageError(errorMessage(error));
+    }
   }
-  if (colorText === undefined) throw new UsageError("provide a colour (or --color/--image)");
-  return themeFromColor(colorText);
+  if (image !== undefined) {
+    assertReadableFile("--image", image);
+    try {
+      return themeFromImage(image, { x, y });
+    } catch (error) {
+      if (error instanceof RangeError) throw new UsageError(errorMessage(error));
+      const code =
+        typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+          ? error.code
+          : undefined;
+      if (code === "ENOENT" || code === "EACCES" || code === "EPERM" || code === "EISDIR") {
+        throw new UsageError(`--image ${JSON.stringify(image)} is not readable: ${errorMessage(error)}`);
+      }
+      if (error instanceof Error && error.message.startsWith("PNG ")) throw new UsageError(errorMessage(error));
+      throw error;
+    }
+  }
+  if (colorTheme === undefined) throw new UsageError("provide a colour (or --color/--image)");
+  return colorTheme;
 }
 
 async function commandProbe(argv: string[], io: CliIO): Promise<number> {
-  const parsed = parseArgs(argv, ["fixture", "tmux-bin", "temp-dir"], ["json"]);
+  const parsed = parseArgs(argv, ["fixture", "tmux-bin", "temp-dir"], ["json"], { maxPositionals: 0 });
   const { caps, cleaned } = await loadCapabilitiesFromFlags(parsed.flags);
-  const payload = cleaned === undefined ? caps : { ...caps, cleaned };
+  const payload = { ...caps, cleaned: cleaned ?? null };
   if (parsed.booleans.has("json")) {
     io.stdout(JSON.stringify(payload, null, 2));
   } else {
-    const v = caps.tmux.version.raw.trim();
-    const label = /^tmux\b/i.test(v) ? v : `tmux ${v}`;
-    io.stdout(`${label}: ${caps.dictionary.bindings.length} bindings, ${caps.dictionary.bindingErrors} errors`);
+    const rawVersion = caps.tmux.version.raw.trim();
+    const versionLabel = /^tmux\s/.test(rawVersion) ? rawVersion : `tmux ${rawVersion}`;
+    io.stdout(`${versionLabel}: ${caps.dictionary.bindings.length} bindings, ${caps.dictionary.bindingErrors} errors`);
     for (const [name, facet] of Object.entries(caps.facets)) {
       io.stdout(`  ${facet.supported ? "yes" : "no "} ${name}: ${facet.evidence[0] ?? ""}`);
     }
@@ -161,9 +297,15 @@ async function commandProbe(argv: string[], io: CliIO): Promise<number> {
 }
 
 async function commandTheme(argv: string[], io: CliIO): Promise<number> {
-  const parsed = parseArgs(argv, ["image", "color", "x", "y", "fixture", "tmux-bin"], ["json", "emit"]);
+  const parsed = parseArgs(
+    argv,
+    ["image", "color", "x", "y", "fixture", "tmux-bin", "temp-dir"],
+    ["json", "emit"],
+    { maxPositionals: 1 },
+  );
+  validateCapabilityFlags(parsed.flags);
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
-  let emitted: ReturnType<typeof emitThemeLines> | undefined;
+  let emitted: ThemeEmitResult | undefined;
   if (parsed.booleans.has("emit")) {
     const { caps } = await loadCapabilitiesFromFlags(parsed.flags);
     emitted = emitThemeLines(theme, caps);
@@ -183,15 +325,29 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     argv,
     ["fixture", "tmux-bin", "temp-dir", "color", "image", "x", "y", "out", "tmpdir", "socket", "entry-key", "table-name"],
     ["json", "apply"],
+    { maxPositionals: 1 },
   );
-  // The default cwd-relative `out/probe-tmp` can push the temporary TMUX_TMPDIR
-  // past tmux's ~107-byte Unix socket limit in deep worktrees. When applying to
-  // an explicit --tmpdir, reuse it as the probe root unless --temp-dir is given.
-  if (parsed.flags["temp-dir"] === undefined && parsed.flags.tmpdir !== undefined) {
-    parsed.flags["temp-dir"] = parsed.flags.tmpdir;
+  const apply = parsed.booleans.has("apply");
+  validateCapabilityFlags(parsed.flags);
+  if (apply) {
+    if (parsed.flags.fixture !== undefined) {
+      throw new UsageError(
+        "--apply cannot be combined with --fixture; pass --tmux-bin <path> so probe and apply use the same binary",
+      );
+    }
+    if (parsed.flags["tmux-bin"] === undefined) throw new UsageError("--apply requires --tmux-bin <path>");
+    if (parsed.flags.tmpdir === undefined) throw new UsageError("--apply requires --tmpdir <absolute-dir>");
   }
-  const { caps, cleaned } = await loadCapabilitiesFromFlags(parsed.flags);
+  const tmpdirFlag = parsed.flags.tmpdir;
+  if (tmpdirFlag !== undefined && (tmpdirFlag.trim() === "" || !isAbsolute(tmpdirFlag))) {
+    throw new UsageError(`--tmpdir must be an absolute path, got ${JSON.stringify(tmpdirFlag)}`);
+  }
+  const socketFlag = parsed.flags.socket;
+  if (socketFlag !== undefined && !/^[A-Za-z0-9_-]+$/.test(socketFlag)) {
+    throw new UsageError(`--socket must match [A-Za-z0-9_-]+, got ${JSON.stringify(socketFlag)}`);
+  }
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
+  const { caps, cleaned } = await loadCapabilitiesFromFlags(parsed.flags);
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
   const themeResult = emitThemeLines(theme, caps);
   const emitterSkipped = new Map<string, { name: string; reason: string }>();
@@ -217,11 +373,10 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, config.conf, "utf8");
   }
-  let install: Awaited<ReturnType<typeof applyConfigToServer>> | undefined;
-  if (parsed.booleans.has("apply")) {
-    const bin = parsed.flags["tmux-bin"] ?? "tmux";
-    const tmpdir = parsed.flags.tmpdir;
-    if (tmpdir === undefined) throw new UsageError("--apply requires --tmpdir");
+  let install: InstallResult | undefined;
+  if (apply) {
+    const bin = parsed.flags["tmux-bin"]!;
+    const tmpdir = parsed.flags.tmpdir!;
     const socket = parsed.flags.socket ?? `bettermux-${process.pid}`;
     install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
   }
@@ -236,19 +391,27 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     cleaned: cleaned ?? null,
   };
   if (parsed.booleans.has("json")) io.stdout(JSON.stringify(payload, null, 2));
-  else io.stdout(`${payload.ok ? "OK" : "FAIL"} bettermux config (${config.lines.length} lines)${outPath ? ` -> ${outPath}` : ""}`);
+  else {
+    io.stdout(`${payload.ok ? "OK" : "FAIL"} bettermux config (${config.lines.length} lines)${outPath ? ` -> ${outPath}` : ""}`);
+    if (install !== undefined && !install.ok) {
+      for (const error of install.errors) io.stderr(`install error: ${error}`);
+    }
+  }
   return payload.ok ? 0 : 1;
 }
 
 async function commandSpatial(argv: string[], io: CliIO): Promise<number> {
   const parsed = parseArgs(
     argv,
-    ["fixture", "hex", "window-ms", "calibration", "session", "window", "previous-tilt", "copy-mode", "in-copy-mode"],
-    ["json"],
+    ["fixture", "hex", "window-ms", "calibration", "session", "window", "previous-tilt"],
+    ["json", "copy-mode", "in-copy-mode"],
+    { maxPositionals: 1 },
   );
+  const windowMs = optionalIntegerFlag(parsed.flags, "window-ms", 1);
   const fixture = parsed.flags.fixture ?? parsed.flags.hex ?? parsed.positionals[0];
   if (fixture === undefined) throw new UsageError("--fixture <hex-file> is required");
-  const windowMs = parsed.flags["window-ms"] !== undefined ? Number(parsed.flags["window-ms"]) : undefined;
+  assertReadableFile("--fixture", fixture);
+  if (parsed.flags.calibration !== undefined) assertReadableFile("--calibration", parsed.flags.calibration);
   const snapshot: SpatialSnapshot = await snapshotFromFixture(fixture, {
     windowMs,
     calibrationPath: parsed.flags.calibration,
@@ -277,9 +440,10 @@ async function commandOmegaG(argv: string[], io: CliIO): Promise<number> {
     argv,
     ["color", "image", "x", "y", "session", "window", "prefix", "out", "profiles"],
     ["json"],
+    { maxPositionals: 1 },
   );
+  const profiles = optionalIntegerFlag(parsed.flags, "profiles", 1, 5);
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
-  const profiles = parsed.flags.profiles !== undefined ? Number(parsed.flags.profiles) : undefined;
   const result = emitOmegaGConfig({
     session: parsed.flags.session,
     window: parsed.flags.window,
@@ -329,36 +493,26 @@ async function commandBridge(argv: string[], io: CliIO): Promise<number> {
 }
 
 async function commandVerifyImage(argv: string[], io: CliIO): Promise<number> {
-  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
-    io.stdout(USAGE);
-    return 0;
-  }
-  const parsed = parseArgs(argv, ["png", "sidecar", "color", "tolerance", "width", "height", "model", "prompt"], ["json"]);
-  if (parsed.positionals.length > 0) {
-    throw new UsageError(`unexpected argument: ${parsed.positionals[0]}`);
-  }
+  const parsed = parseArgs(
+    argv,
+    ["png", "sidecar", "color", "tolerance", "width", "height", "model", "prompt"],
+    ["json"],
+    { maxPositionals: 0 },
+  );
   const pngPath = parsed.flags.png;
   if (pngPath === undefined) throw new UsageError("--png <path> is required");
   const color = parseColorTriple(parsed.flags.color ?? "ff0000");
-  const expected: ImageExpected = { color };
-  if (parsed.flags.tolerance !== undefined) expected.tolerance = parseToleranceFlag(parsed.flags.tolerance);
-  if (parsed.flags.model !== undefined) expected.model = parsed.flags.model;
-  if (parsed.flags.prompt !== undefined) expected.prompt = parsed.flags.prompt;
-  const input: VerifyGeneratedImageInput = { pngPath, expected };
-  if (parsed.flags.sidecar !== undefined) input.sidecarPath = parsed.flags.sidecar;
-  if (parsed.flags.width !== undefined) input.width = parsePositiveIntegerFlag("--width", parsed.flags.width);
-  if (parsed.flags.height !== undefined) input.height = parsePositiveIntegerFlag("--height", parsed.flags.height);
-
-  try {
-    const info = await stat(pngPath);
-    if (!info.isFile()) throw new Error("not a regular file");
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    io.stderr(`bettermux: PNG not found: ${pngPath} (${reason})`);
-    return 2;
-  }
-
-  const result = await verifyGeneratedImage(input);
+  const tolerance = optionalIntegerFlag(parsed.flags, "tolerance", 0, 255);
+  const width = optionalIntegerFlag(parsed.flags, "width", 1);
+  const height = optionalIntegerFlag(parsed.flags, "height", 1);
+  assertPngFile(pngPath);
+  const result = await verifyGeneratedImage({
+    pngPath,
+    sidecarPath: parsed.flags.sidecar,
+    expected: { color, tolerance, model: parsed.flags.model, prompt: parsed.flags.prompt },
+    width,
+    height,
+  });
   if (parsed.booleans.has("json")) io.stdout(JSON.stringify(result, null, 2));
   else {
     for (const check of result.checks) io.stdout(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}`);
@@ -372,25 +526,59 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     argv,
     ["summary", "commits-from", "from", "direction", "kind", "dir", "iterations", "max-seconds", "model", "out", "rosebutton-agent"],
     ["json", "require-commits"],
+    { maxPositionals: 0 },
   );
-  let explicitDirection: "lower" | "higher" | undefined;
+  const iterations = optionalIntegerFlag(parsed.flags, "iterations", 1);
+  const maxSeconds = optionalIntegerFlag(parsed.flags, "max-seconds", 1);
+  let model: string | undefined;
+  if (parsed.flags.model !== undefined) {
+    model = parsed.flags.model.trim();
+    if (model === "") throw new UsageError("--model must not be empty");
+  }
+  let directionFlag: "lower" | "higher" | undefined;
   if (parsed.flags.direction !== undefined) {
     if (parsed.flags.direction !== "lower" && parsed.flags.direction !== "higher") {
-      throw new UsageError("--direction must be lower or higher");
+      throw new UsageError(`--direction must be lower or higher, got ${JSON.stringify(parsed.flags.direction)}`);
     }
-    explicitDirection = parsed.flags.direction;
+    directionFlag = parsed.flags.direction;
   }
+  const kindFlag = parsed.flags.kind;
+  if (kindFlag !== undefined && kindFlag !== "colour" && kindFlag !== "decode") {
+    throw new UsageError(`--kind must be colour or decode, got ${JSON.stringify(kindFlag)}`);
+  }
+
   const summaryPath = parsed.flags.summary;
   if (summaryPath !== undefined) {
-    const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
-    const direction =
-      explicitDirection ?? (summary.direction === "higher" ? "higher" : "lower");
+    let summaryText: string;
+    try {
+      summaryText = readFileSync(summaryPath, "utf8");
+    } catch (error) {
+      throw new UsageError(`cannot read summary ${summaryPath}: ${errorMessage(error)}`);
+    }
+    let summary;
+    try {
+      summary = parseAutoresearchSummary(summaryText);
+    } catch (error) {
+      throw new UsageError(errorMessage(error));
+    }
     const commitsFrom = parsed.flags["commits-from"];
-    const repoInitial = commitsFrom !== undefined ? initialCommitOf(commitsFrom) : undefined;
-    const commits = commitsFrom !== undefined
-      ? await gitCommitsInRange(commitsFrom, parsed.flags.from ?? repoInitial!)
-      : undefined;
-    const worktreeDirty = commitsFrom !== undefined ? await gitWorktreeStatus(commitsFrom) : undefined;
+    let repoInitial: string | undefined;
+    let commits;
+    let worktreeDirty: string[] | undefined;
+    if (commitsFrom !== undefined) {
+      try {
+        if (!existsSync(join(commitsFrom, ".git"))) {
+          throw new Error(`${commitsFrom} is not a git repository root`);
+        }
+        repoInitial = initialCommitOf(commitsFrom);
+        const fromRef = parsed.flags.from ?? repoInitial;
+        commits = await gitCommitsInRange(commitsFrom, fromRef);
+        worktreeDirty = await gitWorktreeStatus(commitsFrom);
+      } catch (error) {
+        throw new UsageError(`git evidence failed: ${errorMessage(error)}`);
+      }
+    }
+    const direction = directionFlag ?? (summary.direction === "higher" ? "higher" : "lower");
     const verdict = evaluateAutoresearchEvidence({
       summary,
       commits,
@@ -407,17 +595,19 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     }
     return verdict.ok ? 0 : 1;
   }
-  const kind = parsed.flags.kind;
+
+  if (kindFlag === undefined) {
+    throw new UsageError("provide --summary <path> or --kind colour|decode --dir <dir>");
+  }
   const dir = parsed.flags.dir;
-  if (kind !== "colour" && kind !== "decode") throw new UsageError("provide --summary <path> or --kind colour|decode --dir <dir>");
-  if (dir === undefined) throw new UsageError("live mode requires --dir <absent or empty dir>");
+  if (dir === undefined || dir.trim() === "") throw new UsageError("live mode requires --dir <absent or empty dir>");
   const run = await runAutoresearchLoop({
-    kind,
+    kind: kindFlag,
     repoDir: dir,
     outDir: parsed.flags.out,
-    iterations: parsed.flags.iterations !== undefined ? Number(parsed.flags.iterations) : undefined,
-    maxSeconds: parsed.flags["max-seconds"] !== undefined ? Number(parsed.flags["max-seconds"]) : undefined,
-    model: parsed.flags.model,
+    iterations,
+    maxSeconds,
+    model,
     rosebuttonAgentDir: parsed.flags["rosebutton-agent"],
   });
   const payload = {
@@ -430,23 +620,62 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     stderr: run.stderr,
   };
   if (parsed.booleans.has("json")) io.stdout(JSON.stringify(payload, null, 2));
-  else io.stdout(run.ok ? "autoresearch loop OK" : `autoresearch loop FAILED (exit ${run.exitCode})`);
-  return run.ok ? 0 : 1;
+  else {
+    if (run.stdout.trim() !== "") io.stdout(run.stdout.trimEnd());
+    if (run.stderr.trim() !== "") io.stderr(run.stderr.trimEnd());
+    if (run.summaryPath !== undefined) io.stdout(`summary: ${run.summaryPath}`);
+    if (run.verdict !== undefined) {
+      io.stdout(`verdict: ${run.verdict.ok ? "ok" : "fail"} (improved=${run.verdict.improved ? "yes" : "no"})`);
+      for (const check of run.verdict.checks) io.stdout(`  ${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}`);
+    }
+    io.stdout(run.ok ? "autoresearch loop OK" : `autoresearch loop FAILED (exit ${run.exitCode})`);
+  }
+  return run.ok ? 0 : run.exitCode === 0 ? 1 : run.exitCode;
 }
 
 const USAGE = `Usage: bettermux <command> [options]
+       bettermux <command> --help
 
 Commands:
-  probe    --fixture <3.4|3.7|3.8> | --tmux-bin <path> [--temp-dir DIR] [--json]
+  probe    (--fixture <3.4|3.7|3.8> | --tmux-bin <path>) [--temp-dir DIR] [--json]
   bridge   [--tmux-bin <path>] [--tmpdir DIR] [--socket NAME] [--out FILE] [--node-bin PATH] [--json]
-  theme    <colour> | --image PNG [--emit --fixture 3.7] [--json]
-  bootstrap --fixture <ver> | --tmux-bin <path> [--temp-dir DIR] [--color C | --image PNG]
-            [--out FILE] [--apply --tmpdir DIR --socket NAME] [--entry-key K] [--table-name T] [--json]
-  spatial  --fixture <hex-file> [--session S] [--window W] [--window-ms N] [--copy-mode] [--json]
-  omegag   <colour> | --image PNG [--prefix C-Space] [--out FILE] [--json]
-  verify-image --png FILE [--sidecar FILE] --color rrggbb [--tolerance 32] [--width N] [--height N] [--model M] [--prompt TEXT] [--json]
-  verify-autoresearch --summary FILE [--commits-from DIR] [--direction lower|higher] [--require-commits] [--json] |
-            --kind colour|decode --dir DIR --iterations N --max-seconds N --model @m_flash [--json]`;
+  theme    (<colour> | --color C | --image PNG) [--x N] [--y N]
+           [--emit] [--fixture <3.4|3.7|3.8> | --tmux-bin <path>] [--temp-dir DIR] [--json]
+  bootstrap (<colour> | --color C | --image PNG) [--x N] [--y N]
+           (--fixture <3.4|3.7|3.8> | --tmux-bin <path>) [--temp-dir DIR]
+           [--out FILE] [--entry-key K] [--table-name T] [--json]
+           [--apply --tmux-bin <path> --tmpdir ABS_DIR [--socket NAME]]
+  spatial  (<hex-file> | --fixture <hex-file> | --hex <hex-file>) [--calibration <hex-file>]
+           [--window-ms N] [--session S] [--window W] [--previous-tilt CLASS]
+           [--copy-mode] [--in-copy-mode] [--json]
+  omegag   (<colour> | --color C | --image PNG) [--x N] [--y N]
+           [--session S] [--window W] [--prefix C-Space] [--profiles N] [--out FILE] [--json]
+  verify-image --png FILE [--sidecar FILE] [--color rrggbb] [--tolerance N]
+           [--width N] [--height N] [--model M] [--prompt TEXT] [--json]
+  verify-autoresearch --summary FILE [--commits-from DIR] [--from REF]
+           [--direction lower|higher] [--require-commits] [--json]
+  verify-autoresearch --kind colour|decode --dir DIR [--iterations N]
+           [--max-seconds N] [--model ID] [--out DIR] [--rosebutton-agent DIR] [--json]
+
+Notes:
+  --fixture accepts only 3.4, 3.7 or 3.8 (except spatial, where it is a hex-file path).
+  --x/--y are non-negative integers; --window-ms, --width, --height, --iterations and
+  --max-seconds are positive integers; --tolerance is an integer 0..255; --profiles is
+  an integer 1..5.
+  probe/theme/bootstrap --temp-dir defaults to BETTERMUX_PROBE_TMPDIR or out/probe-tmp
+  for live probes; theme --emit requires --fixture or --tmux-bin.
+  bootstrap --apply requires --tmux-bin and an absolute --tmpdir, cannot be combined
+  with --fixture; --socket defaults to bettermux-<pid> and must match [A-Za-z0-9_-]+.
+  spatial defaults: --window-ms 200, --session main, --window <session>:0.
+  omegag defaults: --session main, --window <session>:0, --profiles 2.
+  verify-image --color defaults to ff0000, --sidecar to <png>.generation.json,
+  --tolerance 32, --width/--height 1024.
+  verify-autoresearch live defaults: --iterations 2, --max-seconds 300, --model @m_flash.
+
+Exit codes:
+  0  success
+  1  domain failure (verification failed, apply failed, runtime error)
+  2  usage, argument or input read error`;
 
 export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<number> {
   const [command, ...rest] = argv;
@@ -455,6 +684,19 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
     return 0;
   }
   try {
+    switch (command) {
+      case "probe":
+      case "bridge":
+      case "theme":
+      case "bootstrap":
+      case "spatial":
+      case "omegag":
+      case "verify-image":
+      case "verify-autoresearch":
+        break;
+      default:
+        throw new UsageError(`unknown command ${JSON.stringify(command)}`);
+    }
     switch (command) {
       case "probe":
         return await commandProbe(rest, io);
@@ -472,11 +714,13 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
         return await commandVerifyImage(rest, io);
       case "verify-autoresearch":
         return await commandVerifyAutoresearch(rest, io);
-      default:
-        throw new UsageError(`unknown command ${JSON.stringify(command)}`);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof HelpRequested) {
+      io.stdout(USAGE);
+      return 0;
+    }
+    const message = errorMessage(error);
     if (error instanceof UsageError) {
       io.stderr(`bettermux: ${message}\n${USAGE}`);
       return 2;
@@ -484,4 +728,5 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
     io.stderr(`bettermux: ${message}`);
     return 1;
   }
+  return 2;
 }
