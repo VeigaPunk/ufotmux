@@ -125,8 +125,9 @@ async function commandProbe(argv: string[], io: CliIO): Promise<number> {
   if (parsed.booleans.has("json")) {
     io.stdout(JSON.stringify(payload, null, 2));
   } else {
-    const v = caps.tmux.version.raw;
-    io.stdout(`tmux ${v}: ${caps.dictionary.bindings.length} bindings, ${caps.dictionary.bindingErrors} errors`);
+    const v = caps.tmux.version.raw.trim();
+    const label = /^tmux\b/i.test(v) ? v : `tmux ${v}`;
+    io.stdout(`${label}: ${caps.dictionary.bindings.length} bindings, ${caps.dictionary.bindingErrors} errors`);
     for (const [name, facet] of Object.entries(caps.facets)) {
       io.stdout(`  ${facet.supported ? "yes" : "no "} ${name}: ${facet.evidence[0] ?? ""}`);
     }
@@ -170,6 +171,11 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     entryKey: parsed.flags["entry-key"],
     tableName: parsed.flags["table-name"],
   });
+  const skippedByName = new Map<string, { name: string; reason: string }>();
+  for (const entry of [...optionResult.skipped, ...themeResult.skipped, ...config.skipped]) {
+    if (!skippedByName.has(entry.name)) skippedByName.set(entry.name, entry);
+  }
+  const skipped = [...skippedByName.values()];
   const outPath = parsed.flags.out;
   if (outPath !== undefined) {
     mkdirSync(dirname(outPath), { recursive: true });
@@ -189,7 +195,7 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     conf: config.conf,
     lines: config.lines,
     conflicts: config.conflicts,
-    skipped: config.skipped,
+    skipped,
     install: install ?? null,
     cleaned: cleaned ?? null,
   };

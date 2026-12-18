@@ -5,7 +5,7 @@
  *  1. fixture pipeline for tmux 3.4 / 3.7 / 3.8 (capabilities, dictionary,
  *     theme, option gating, config rendering, option-name safety);
  *  2. live isolated probes + bootstrap apply on the built tmux 3.4 / 3.7
- *     binaries when present;
+ *     binaries and host tmux 3.8 when present, including raw fixture parity;
  *  3. DualSense fixture -> spatial actions -> omegag TOML pipeline;
  *  4. pixel/sidecar verification of surviving real opdomp_image artifacts when present;
  *  5. optional offline verification of an autoresearch summary + git history.
@@ -38,6 +38,7 @@ import {
   parseAutoresearchSummary,
 } from "../src/autoresearch/index.ts";
 import type { FixtureTmuxVersion } from "../src/tmux/index.ts";
+import type { TmuxProbeRaw } from "../src/contracts.ts";
 
 interface Check {
   name: string;
@@ -51,8 +52,11 @@ function check(name: string, ok: boolean, detail: string): void {
 }
 
 const OUT = resolve(REPO_ROOT, "out");
+const SCRATCH_ROOT = process.env.BETTERMUX_VERIFY_TMPDIR ?? "/fast/scratch/ufotmux";
+const VERIFY_TMP = join(SCRATCH_ROOT, `bmver-${process.pid}`);
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
+const TMUX_38 = "/usr/bin/tmux";
 
 function optionNamesFor(version: FixtureTmuxVersion): Set<string> {
   const dir = join(REPO_ROOT, "src", "fixtures", "tmux", version);
@@ -68,6 +72,14 @@ const COUNTS: Record<FixtureTmuxVersion, { bindings: number; tables: number; com
   "3.7": { bindings: 275, tables: 4, commands: 91 },
   "3.8": { bindings: 308, tables: 5, commands: 92 },
 };
+
+function normalizeEnvSensitiveRaw(raw: TmuxProbeRaw): TmuxProbeRaw {
+  return {
+    ...raw,
+    optionsGlobal: raw.optionsGlobal.replace(/^default-shell .*$/m, "default-shell <env>"),
+    optionsServer: raw.optionsServer.replace(/^editor .*$/m, "editor <env>"),
+  };
+}
 
 async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   const raw = readFixtureRaw(version);
@@ -159,22 +171,45 @@ async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   );
 }
 
-async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings: number): Promise<void> {
+async function liveChecks(version: FixtureTmuxVersion, bin: string, expectedBindings: number): Promise<void> {
   if (!existsSync(bin)) {
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
-  const tempDir = join(OUT, "verify-tmp", `probe-${version}`);
-  const { raw, cleaned } = await probeTmux(bin, { tempDir });
+  const { raw, cleaned } = await probeTmux(bin, { tempDir: VERIFY_TMP });
+  const actual = normalizeEnvSensitiveRaw(raw);
+  const fixture = normalizeEnvSensitiveRaw(readFixtureRaw(version));
+  const mismatched = (
+    [
+      "version",
+      "optionsGlobal",
+      "optionsWindow",
+      "optionsServer",
+      "commands",
+      "listKeys",
+      "decrqssReplyHex",
+      "decrqm12ReplyHex",
+    ] as const
+  ).filter((field) => actual[field] !== fixture[field]);
+  check(
+    `live-${version}-fixtures-match`,
+    mismatched.length === 0,
+    mismatched.length === 0
+      ? "live raw probe matches committed fixture (env-sensitive defaults normalized)"
+      : `mismatched fields: ${mismatched.join(",")}`,
+  );
   const dictionary = await parseDictionary(raw);
   const caps = deriveCapabilities(raw, dictionary);
   caps.tmux.bin = bin;
+  const cursorQueryExpected = version !== "3.4";
   check(`live-${version}-cleaned`, cleaned === true, "probe cleaned its isolated server, socket and temp dir");
   check(
     `live-${version}-cursor`,
-    caps.facets.cursor_query?.supported === (version === "3.7") &&
-      caps.facets.decrqm_cursor_blink?.supported === (version === "3.7") &&
-      (version === "3.4" ? caps.probes.decrqss.replyHex === "" && caps.probes.decrqm12.replyHex === "" : caps.probes.decrqss.cursorStyle === 0 && caps.probes.decrqm12.blink === "steady"),
+    caps.facets.cursor_query?.supported === cursorQueryExpected &&
+      caps.facets.decrqm_cursor_blink?.supported === cursorQueryExpected &&
+      (cursorQueryExpected
+        ? caps.probes.decrqss.cursorStyle === 0 && caps.probes.decrqm12.blink === "steady"
+        : caps.probes.decrqss.replyHex === "" && caps.probes.decrqm12.replyHex === ""),
     `decrqss=${JSON.stringify(caps.probes.decrqss.replyHex)} decrqm=${JSON.stringify(caps.probes.decrqm12.replyHex)}`,
   );
   check(
@@ -191,10 +226,18 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
   });
-  const tmpdir = join(OUT, "verify-tmp", `apply-${version}`);
+  const setLines = [...config.conf.matchAll(/^set -g ([A-Za-z0-9_-]+)/gm)].map((m) => m[1]!);
+  const known = optionNamesFor(version);
+  const unknown = setLines.filter((name) => !known.has(name));
+  check(
+    `live-${version}-config-options-valid`,
+    unknown.length === 0 && setLines.length === new Set(setLines).size,
+    unknown.length === 0 ? `${setLines.length} set -g option names valid and unique` : `unknown=${unknown.join(",")}`,
+  );
+  const tmpdir = join(VERIFY_TMP, `a${version.replace(".", "")}`);
   rmSync(tmpdir, { recursive: true, force: true });
   mkdirSync(tmpdir, { recursive: true });
-  const socket = `bmverify-${version.replace(".", "")}-${process.pid}`;
+  const socket = `bmv${version.replace(".", "")}-${process.pid}`;
   const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   check(
@@ -340,8 +383,13 @@ async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const json = argv.includes("--json");
   for (const version of ["3.4", "3.7", "3.8"] as const) await fixtureChecks(version);
-  await liveChecks("3.4", TMUX_34, 260);
-  await liveChecks("3.7", TMUX_37, 275);
+  try {
+    await liveChecks("3.4", TMUX_34, 260);
+    await liveChecks("3.7", TMUX_37, 275);
+    await liveChecks("3.8", TMUX_38, 308);
+  } finally {
+    rmSync(VERIFY_TMP, { recursive: true, force: true });
+  }
   await spatialAndOmegaGChecks();
   await imageChecks();
   await autoresearchChecks(argv);
