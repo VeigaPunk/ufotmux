@@ -1,0 +1,393 @@
+{
+  "schema": "trndsttr-media/evidence/v1",
+  "record": "ufotmux-showcase",
+  "date": "2026-12-18",
+  "generated_at": "2026-12-18T22:04:38Z",
+  "title": "bettermux \u00d7 rosebutton \u00d7 omegag \u2014 ufotmux showcase (ytchan demonstration)",
+  "evidence": "empirically_tested",
+  "environment": {
+    "host": "Arch Linux workstation",
+    "tmux": {
+      "3.4": "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux",
+      "3.7": "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux",
+      "3.8": "/usr/bin/tmux"
+    },
+    "ffmpeg": "n9.0.2",
+    "ytchan": "/home/vgpnk/Projects/ytchan (source, PYTHONPATH=src)"
+  },
+  "source": {
+    "name": "source/showcase-source.mp4",
+    "sha256": "9d32c002c483c92180bbc34af410fbdef46a668642384e8afe23ee686cf35723",
+    "bytes": 2062452,
+    "duration_seconds": 60.0,
+    "trim": {
+      "source_start_seconds": 0,
+      "source_end_seconds": 60,
+      "duration_seconds": 60,
+      "source_start_time": "00:00",
+      "source_end_time": "01:00",
+      "duration_time": "01:00"
+    }
+  },
+  "deliverables": {
+    "youtube": {
+      "relative_path": "deliverables/youtube/video/showcase-youtube.mp4",
+      "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+      "bytes": 5123585,
+      "verify_ok": true
+    },
+    "vimeo": {
+      "relative_path": "deliverables/vimeo/video/showcase-vimeo.mp4",
+      "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+      "bytes": 5123585,
+      "verify_ok": true
+    },
+    "tiktok": {
+      "relative_path": "deliverables/tiktok/video/showcase-tiktok.mp4",
+      "sha256": "da79369bf4112de114aba48ca52be59c469d4b53b40b6c23bdb559e2db0c5ea5",
+      "bytes": 3759524,
+      "verify_ok": true
+    },
+    "x": {
+      "relative_path": "deliverables/x/video/showcase-x.mp4",
+      "sha256": "da79369bf4112de114aba48ca52be59c469d4b53b40b6c23bdb559e2db0c5ea5",
+      "bytes": 3759524,
+      "verify_ok": true
+    },
+    "pornhub": {
+      "relative_path": "deliverables/pornhub/video/showcase-pornhub.mp4",
+      "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+      "bytes": 5123585,
+      "verify_ok": true
+    }
+  },
+  "covers": {
+    "youtube": {
+      "relative_path": "deliverables/youtube/cover/youtube-cover.jpg",
+      "sha256": "8783e9e1b77e2d1e5baeda115aefee7646651aca11ff33ca23d3f25852789bd0",
+      "bytes": 195553,
+      "sidecar": "deliverables/youtube/cover/youtube-cover.jpg.generation.json"
+    },
+    "vimeo": {
+      "relative_path": "deliverables/vimeo/cover/vimeo-cover.jpg",
+      "sha256": "b8d783641eec830d10d3099ba290d9272d48a725f4ae068420e6e744a319f839",
+      "bytes": 75623,
+      "sidecar": "deliverables/vimeo/cover/vimeo-cover.jpg.generation.json"
+    },
+    "tiktok": {
+      "relative_path": "deliverables/tiktok/cover/tiktok-cover.jpg",
+      "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434",
+      "bytes": 62629,
+      "sidecar": "deliverables/tiktok/cover/tiktok-cover.jpg.generation.json"
+    },
+    "x": {
+      "relative_path": "deliverables/x/cover/x-cover.jpg",
+      "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434",
+      "bytes": 62629,
+      "sidecar": "deliverables/x/cover/x-cover.jpg.generation.json"
+    },
+    "pornhub": {
+      "relative_path": "deliverables/pornhub/cover/pornhub-thumb-640x360.jpg",
+      "sha256": "71a3e4931f92aa65deb78b7d3d2b319c8ca4e405a4ac8ffd08627aad4f97a1ae",
+      "bytes": 60176,
+      "sidecar": null
+    }
+  },
+  "metadata": {
+    "youtube": {
+      "relative_path": "deliverables/youtube/metadata/youtube.metadata.json",
+      "synthetic_media": {
+        "declared": true,
+        "field": "status.containsSyntheticMedia",
+        "value": true,
+        "surface": "api",
+        "assets": [
+          {
+            "role": "cover",
+            "model": "title-band",
+            "sha256": "8783e9e1b77e2d1e5baeda115aefee7646651aca11ff33ca23d3f25852789bd0"
+          }
+        ],
+        "operator_required": null
+      }
+    },
+    "vimeo": {
+      "relative_path": "deliverables/vimeo/metadata/vimeo.metadata.json",
+      "synthetic_media": {
+        "declared": true,
+        "field": "Includes AI-generated content that appears real",
+        "value": true,
+        "surface": "web",
+        "assets": [
+          {
+            "role": "cover",
+            "model": "title-band",
+            "sha256": "b8d783641eec830d10d3099ba290d9272d48a725f4ae068420e6e744a319f839"
+          }
+        ],
+        "operator_required": "vimeo exposes 'Includes AI-generated content that appears real' only in its web/app UI; the operator must set it to true when publishing"
+      }
+    },
+    "tiktok": {
+      "relative_path": "deliverables/tiktok/metadata/tiktok.metadata.json",
+      "synthetic_media": {
+        "declared": true,
+        "field": "post_info.is_aigc",
+        "value": true,
+        "surface": "api",
+        "assets": [
+          {
+            "role": "cover",
+            "model": "title-band",
+            "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434"
+          }
+        ],
+        "operator_required": null
+      }
+    },
+    "x": {
+      "relative_path": "deliverables/x/metadata/x.metadata.json",
+      "synthetic_media": {
+        "declared": true,
+        "field": "made_with_ai",
+        "value": true,
+        "surface": "api",
+        "assets": [
+          {
+            "role": "cover",
+            "model": "title-band",
+            "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434"
+          }
+        ],
+        "operator_required": null
+      }
+    },
+    "pornhub": {
+      "relative_path": "deliverables/pornhub/metadata/pornhub.metadata.json",
+      "synthetic_media": null
+    }
+  },
+  "uploads": {
+    "executed_live": 0,
+    "reports": 15,
+    "surfaces": {
+      "youtube.webbridge": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "youtube.api": {
+        "exit_code": 3,
+        "code": "unavailable",
+        "executed": false
+      },
+      "youtube.agent-browser": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "vimeo.webbridge": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "vimeo.api": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "vimeo.agent-browser": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "tiktok.webbridge": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "tiktok.api": {
+        "exit_code": 3,
+        "code": "unavailable",
+        "executed": false
+      },
+      "tiktok.agent-browser": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "x.webbridge": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "x.api": {
+        "exit_code": 3,
+        "code": "unavailable",
+        "executed": false
+      },
+      "x.agent-browser": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "pornhub.webbridge": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      },
+      "pornhub.api": {
+        "exit_code": 3,
+        "code": "unavailable",
+        "executed": false
+      },
+      "pornhub.agent-browser": {
+        "exit_code": 0,
+        "code": "dry_run",
+        "executed": false
+      }
+    }
+  },
+  "verification": {
+    "all_local_verified": true,
+    "videos_verified": 5,
+    "sha256sums_entries": 46,
+    "uploads_dry_run": 15
+  },
+  "bettermux": {
+    "commit": "22bb4e6",
+    "bun_test": {
+      "command": "bun test",
+      "pass": 201,
+      "skip": 2,
+      "fail": 0,
+      "expect_calls": 3343,
+      "files": 9
+    },
+    "verify_all": {
+      "schema": "bettermux-verify-all-v1",
+      "ok": true,
+      "total": 42,
+      "failed": 0
+    },
+    "tmux_probe": {
+      "3.4": {
+        "bindings": 260,
+        "facets_supported": 0
+      },
+      "3.7": {
+        "bindings": 275,
+        "facets_supported": 7
+      },
+      "3.8": {
+        "bindings": 308,
+        "facets_supported": 11
+      }
+    },
+    "bootstrap_apply": {
+      "34": {
+        "ok": true,
+        "bindings": 11
+      },
+      "37": {
+        "ok": true,
+        "bindings": 11
+      },
+      "38": {
+        "ok": true,
+        "bindings": 11
+      }
+    },
+    "omegag": {
+      "warnings": [],
+      "toml_lines": 72
+    },
+    "rosebutton_bridge": {
+      "bridge_version": "tmux 3.7",
+      "prefix": "prefix C-b",
+      "prefix2": "prefix2 None",
+      "listKeysLines": 287,
+      "listCommandsLines": 91,
+      "bettermux_bindings": 11,
+      "errors": [],
+      "usedProbe": false,
+      "probeSocket": null,
+      "unauth_health_http": 401,
+      "health": {
+        "ok": true,
+        "service": "rosebutton-bridge",
+        "version": 1,
+        "cdpUrl": "http://127.0.0.1:9222",
+        "evdev": {
+          "enabled": false,
+          "discoveryError": null,
+          "devices": []
+        },
+        "sessions": 0
+      }
+    }
+  },
+  "ufo_hatch_wall": {
+    "session": "ufo_sighting:1",
+    "hatch": "open",
+    "profile": "21:9",
+    "capacity": 18,
+    "mission_count": 18,
+    "levels": {
+      "l1": 18,
+      "l2": null,
+      "l3": 0
+    },
+    "l2_detail": {
+      "missionDelegates": null,
+      "l0Hub": "unavailable",
+      "status": "opaque",
+      "knownMissionDelegates": 28,
+      "observedChildSessions": 22,
+      "provenance": "host-child-session-transcripts",
+      "reasons": [
+        "transcript_tail_window"
+      ],
+      "taskAgents": null,
+      "taskAgentsComplete": false
+    },
+    "interactive_omp_instances": 18,
+    "workspaces": ".tower/showcase-wt/inst-01..18 (branches ufo/showcase-inst-01..18)",
+    "steer_sequence": [
+      "/skill:godspeed",
+      "/skill:eurekabutwwkd",
+      "Read inst-NN.md and execute it now."
+    ],
+    "directive": "UFO L1 orchestrator: eurekabutwwkd after godspeed; one recon wave of up to 32 m_flash; tower mode up to 8 m_flash leads; up to 2 nested m_ast per lead (thinking off); within reasonable domain.",
+    "screenshot": "out/showcase/wall/wall-window.png"
+  },
+  "ufo_self_iter": {
+    "evidence_dir": "out/showcase/ufo-rsi/evidence",
+    "verify": "showcase verify OK: 316 assertions across 5 demos",
+    "demos": [
+      "default-2: exit 2 budget_halt",
+      "default-6: exit 2 blocked",
+      "theater-2: exit 0 saturated",
+      "exec-improve-2: exit 0 saturated metric 7->9 (+2)",
+      "exec-regress-1: exit 2 budget_halt metric 7->3 (-4 regression)"
+    ]
+  },
+  "limitations": [
+    "No live uploads or publications were executed; all upload reports are dry runs.",
+    "No paid image generation was executed (AMR image quota previously returned HTTP 402 insufficient_balance).",
+    "No DualSense hardware is attached; spatial validation uses rosebutton fixtures and geometry parity.",
+    "The UFO wall showcase uses a self-contained snapshot of the sighting tooling with windowPaneCeiling and maxConcurrentL1 raised from 16 to 18 to fit the 21:9 3x6 grid; 18 convenience missions run under a bounds overlay (task.maxConcurrency=1, maxRecursionDepth=2, advisor off)."
+  ],
+  "not_claimed": [
+    "Live platform processing, playback or public availability of the showcase video.",
+    "C2PA cryptographic signature verification.",
+    "Paid image generation performance."
+  ],
+  "artifacts": [
+    "manifest.json",
+    "SHA256SUMS",
+    "evidence/ufotmux-showcase-2026-12-18.json",
+    "out/showcase/evidence-chain.json"
+  ],
+  "tool_installs": []
+}

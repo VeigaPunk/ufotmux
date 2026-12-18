@@ -1,0 +1,218 @@
+{
+  "schema": "bettermux-verify-all-v1",
+  "ok": true,
+  "total": 42,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "fixture-3.4-dictionary",
+      "ok": true,
+      "detail": "260 bindings / 4 tables / 90 commands / errors=0 issues=0"
+    },
+    {
+      "name": "fixture-3.4-cursor-absent",
+      "ok": true,
+      "detail": "no cursor replies and no prompt-cursor options"
+    },
+    {
+      "name": "fixture-3.4-no-37-features",
+      "ok": true,
+      "detail": "no new-pane / line numbers / move"
+    },
+    {
+      "name": "fixture-3.4-theme",
+      "ok": true,
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+    },
+    {
+      "name": "fixture-3.4-config-options-valid",
+      "ok": true,
+      "detail": "6 set -g option names valid and unique"
+    },
+    {
+      "name": "fixture-3.4-config-gated",
+      "ok": true,
+      "detail": "cursor lines present; prompt-cursor and prompt-command-cursor absent"
+    },
+    {
+      "name": "fixture-3.4-bindings",
+      "ok": true,
+      "detail": "entry key b"
+    },
+    {
+      "name": "fixture-3.7-dictionary",
+      "ok": true,
+      "detail": "275 bindings / 4 tables / 91 commands / errors=0 issues=0"
+    },
+    {
+      "name": "fixture-3.7-cursor-present",
+      "ok": true,
+      "detail": "decrqss=1b5031247220713020711b5c decrqm=1b5b3f31323b322479"
+    },
+    {
+      "name": "fixture-3.7-prompt-and-floating",
+      "ok": true,
+      "detail": "prompt-cursor present, prompt-command-cursor-colour absent, new-pane + line numbers present, no move"
+    },
+    {
+      "name": "fixture-3.7-theme",
+      "ok": true,
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+    },
+    {
+      "name": "fixture-3.7-config-options-valid",
+      "ok": true,
+      "detail": "9 set -g option names valid and unique"
+    },
+    {
+      "name": "fixture-3.7-config-gated",
+      "ok": true,
+      "detail": "prompt-cursor-* on, prompt-command-cursor-colour off"
+    },
+    {
+      "name": "fixture-3.7-bindings",
+      "ok": true,
+      "detail": "entry key b"
+    },
+    {
+      "name": "fixture-3.8-dictionary",
+      "ok": true,
+      "detail": "308 bindings / 5 tables / 92 commands / errors=0 issues=0"
+    },
+    {
+      "name": "fixture-3.8-full",
+      "ok": true,
+      "detail": "all 3.8-only facets present"
+    },
+    {
+      "name": "fixture-3.8-theme",
+      "ok": true,
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+    },
+    {
+      "name": "fixture-3.8-config-options-valid",
+      "ok": true,
+      "detail": "10 set -g option names valid and unique"
+    },
+    {
+      "name": "fixture-3.8-config-gated",
+      "ok": true,
+      "detail": "prompt-command-cursor-* on"
+    },
+    {
+      "name": "fixture-3.8-bindings",
+      "ok": true,
+      "detail": "entry key b"
+    },
+    {
+      "name": "live-3.4-cleaned",
+      "ok": true,
+      "detail": "probe cleaned its isolated server, socket and temp dir"
+    },
+    {
+      "name": "live-3.4-cursor",
+      "ok": true,
+      "detail": "decrqss=\"\" decrqm=\"\""
+    },
+    {
+      "name": "live-3.4-dictionary",
+      "ok": true,
+      "detail": "260 bindings, errors=0, issues=0"
+    },
+    {
+      "name": "live-3.4-apply",
+      "ok": true,
+      "detail": "ok=true applied=11 errors=none"
+    },
+    {
+      "name": "live-3.7-cleaned",
+      "ok": true,
+      "detail": "probe cleaned its isolated server, socket and temp dir"
+    },
+    {
+      "name": "live-3.7-cursor",
+      "ok": true,
+      "detail": "decrqss=\"1b5031247220713020711b5c\" decrqm=\"1b5b3f31323b322479\""
+    },
+    {
+      "name": "live-3.7-dictionary",
+      "ok": true,
+      "detail": "275 bindings, errors=0, issues=0"
+    },
+    {
+      "name": "live-3.7-apply",
+      "ok": true,
+      "detail": "ok=true applied=11 errors=none"
+    },
+    {
+      "name": "spatial-rest",
+      "ok": true,
+      "detail": "pitch=-9.854 roll=-0.273 tilt=flat face up rate=249.665"
+    },
+    {
+      "name": "spatial-rest-no-action",
+      "ok": true,
+      "detail": "flat rest emits no action"
+    },
+    {
+      "name": "spatial-touch-two",
+      "ok": true,
+      "detail": "select-pane -t main:0.{top-left}"
+    },
+    {
+      "name": "spatial-touch-bottom-right",
+      "ok": true,
+      "detail": "select-pane -t main:0.{bottom-right}"
+    },
+    {
+      "name": "spatial-nose-up",
+      "ok": true,
+      "detail": "if-shell -F -t main:0 #{pane_in_mode} send-keys -X -t main:0 page-up copy-mode -u -t main:0"
+    },
+    {
+      "name": "spatial-planner-dedupe",
+      "ok": true,
+      "detail": "first=1 second=0"
+    },
+    {
+      "name": "omegag-buttons",
+      "ok": true,
+      "detail": "42/42 button keys emitted, no warnings"
+    },
+    {
+      "name": "omegag-tables",
+      "ok": true,
+      "detail": "prefix + lightbar rgb 30,144,255"
+    },
+    {
+      "name": "omegag-targets",
+      "ok": true,
+      "detail": "tmux actions carry explicit session/window targets"
+    },
+    {
+      "name": "omegag-key-compat",
+      "ok": true,
+      "detail": "3.4 83 ok / DC,PPage rejected; 3.7 86 ok / DC,PPage rejected"
+    },
+    {
+      "name": "image-red-square",
+      "ok": true,
+      "detail": "ok=true center=246,2,3 maxDelta=21 coverage=1"
+    },
+    {
+      "name": "image-apple-pixel",
+      "ok": true,
+      "detail": "dims=1024x1024 center=199,9,4,255"
+    },
+    {
+      "name": "image-theme-from-image",
+      "ok": true,
+      "detail": "base=#c70904 accent=#c70904"
+    },
+    {
+      "name": "autoresearch-evidence",
+      "ok": true,
+      "detail": "ok=true improved=true baseline=49.5 best=35.36"
+    }
+  ]
+}

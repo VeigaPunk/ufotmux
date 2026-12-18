@@ -1,0 +1,298 @@
+{
+  "schema": "ufotmux-showcase-evidence-chain-v1",
+  "generated_at": "2026-12-18T22:05:15Z",
+  "repo": "/home/vgpnk/Projects/ufotmux",
+  "integration_commit": "22bb4e6",
+  "stages": [
+    {
+      "id": "S0-axes-recon",
+      "status": "measured",
+      "detail": {
+        "recon_reports": 32,
+        "recon_dir": "docs/showcase-recon (copy of .tower/recon/showcase-20261218)",
+        "wave": "32 read-only m_flash scouts (AMR latest)",
+        "axes": [
+          "deliverable",
+          "integration",
+          "ufo-wall",
+          "ytchan-demo",
+          "evidence"
+        ]
+      }
+    },
+    {
+      "id": "S1-tower-slices",
+      "status": "measured",
+      "detail": {
+        "leads": "8 m_flash leads in isolated worktrees; <=2 nested m_ast (thinking off) per lead",
+        "commits": {
+          "tmux-core": "5383444",
+          "theme": "b76d1b6",
+          "bootstrap": "f7fd4fd",
+          "spatial-core": "cc5b786",
+          "spatial-actions": "fc09345",
+          "omegag": "57d3fc2",
+          "image-verify": "1c2d399",
+          "autoresearch": "5516f94"
+        },
+        "tests": {
+          "command": "bun test",
+          "pass": 201,
+          "skip": 2,
+          "fail": 0,
+          "expect_calls": 3343,
+          "files": 9
+        }
+      }
+    },
+    {
+      "id": "S2-integration-gates",
+      "status": "measured",
+      "detail": {
+        "bun_test": {
+          "command": "bun test",
+          "pass": 201,
+          "skip": 2,
+          "fail": 0,
+          "expect_calls": 3343,
+          "files": 9
+        },
+        "verify_all": {
+          "schema": "bettermux-verify-all-v1",
+          "ok": true,
+          "total": 42,
+          "failed": 0
+        },
+        "cli_evidence": [
+          "bootstrap-3.4.json",
+          "bootstrap-3.7.json",
+          "bootstrap-3.8.json",
+          "bridge-clock.json",
+          "bridge-dictionary.json",
+          "bridge-health.json",
+          "bridge-summary.json",
+          "bun-test-summary.json",
+          "omegag.json",
+          "probe-3.4.json",
+          "probe-3.7.json",
+          "probe-3.8.json",
+          "spatial-nose-up.json",
+          "spatial-touch-two.json",
+          "theme-3.7.json",
+          "verify-all.json",
+          "verify-autoresearch.json",
+          "verify-image-red.json"
+        ]
+      }
+    },
+    {
+      "id": "S3-tmux-live-probes",
+      "status": "measured",
+      "detail": {
+        "3.4": {
+          "probe": "out/showcase/cli/probe-3.4.json",
+          "sha256": "9de8d6cceb77a1562fa33b1562368df882f9dfc01cc8117f23a37e1f4107efcf",
+          "bindings": 260,
+          "facets_supported": 0,
+          "bootstrap_apply": true
+        },
+        "3.7": {
+          "probe": "out/showcase/cli/probe-3.7.json",
+          "sha256": "a2e45e7c7d402968304895c1119387ff89ef8b9cad95f9e3f1048f4776a5560d",
+          "bindings": 275,
+          "facets_supported": 7,
+          "bootstrap_apply": true
+        },
+        "3.8": {
+          "probe": "out/showcase/cli/probe-3.8.json",
+          "sha256": "219096f8e48a7b734efe8829d58bcc6501aaf2f2fbaacce211bd60d1e4686543",
+          "bindings": 308,
+          "facets_supported": 11,
+          "bootstrap_apply": true
+        }
+      }
+    },
+    {
+      "id": "S4-rosebutton-bridge",
+      "status": "measured",
+      "detail": {
+        "bridge_version": "tmux 3.7",
+        "prefix": "prefix C-b",
+        "prefix2": "prefix2 None",
+        "listKeysLines": 287,
+        "listCommandsLines": 91,
+        "bettermux_bindings": 11,
+        "errors": [],
+        "usedProbe": false,
+        "probeSocket": null,
+        "unauth_health_http": 401,
+        "health": {
+          "ok": true,
+          "service": "rosebutton-bridge",
+          "version": 1,
+          "cdpUrl": "http://127.0.0.1:9222",
+          "evdev": {
+            "enabled": false,
+            "discoveryError": null,
+            "devices": []
+          },
+          "sessions": 0
+        }
+      }
+    },
+    {
+      "id": "S5-spatial-omegag",
+      "status": "measured",
+      "detail": {
+        "omegag_warnings": [],
+        "omegag_toml_lines": 72,
+        "spatial_touch_action": [
+          {
+            "kind": "tmux-command",
+            "argv": [
+              "select-pane",
+              "-t",
+              "main:0.{top-left}"
+            ],
+            "reason": "touch top-left -> select-pane {top-left}"
+          }
+        ],
+        "spatial_nose_action": [
+          {
+            "kind": "tmux-command",
+            "argv": [
+              "if-shell",
+              "-F",
+              "-t",
+              "main:0",
+              "#{pane_in_mode}",
+              "send-keys -X -t main:0 page-up",
+              "copy-mode -u -t main:0"
+            ],
+            "reason": "tilt nose-up -> page-up in copy-mode, else copy-mode -u"
+          }
+        ],
+        "image_verify_ok": true,
+        "image_verify_checks": 38,
+        "autoresearch_ok": true
+      }
+    },
+    {
+      "id": "S6-ufo-self-iter-showcase",
+      "status": "measured",
+      "detail": {
+        "evidence_dir": "/fast/scratch/ufotmux/showcase/ufo-rsi/evidence",
+        "verify": "showcase verify OK: 316 assertions across 5 demos",
+        "demos": {
+          "default-2": {
+            "exit": 2,
+            "outcome": "budget_halt"
+          },
+          "default-6": {
+            "exit": 2,
+            "outcome": "blocked"
+          },
+          "theater-2": {
+            "exit": 0,
+            "outcome": "saturated"
+          },
+          "exec-improve-2": {
+            "exit": 0,
+            "outcome": "saturated",
+            "metric": "7->9 delta +2"
+          },
+          "exec-regress-1": {
+            "exit": 2,
+            "outcome": "budget_halt",
+            "metric": "7->3 regression"
+          }
+        }
+      }
+    },
+    {
+      "id": "S7-ufo-hatch-wall-18",
+      "status": "measured",
+      "detail": {
+        "session": "ufo_sighting:1",
+        "hatch": "open",
+        "attached_clients": 1,
+        "profile": "21:9",
+        "capacity": 18,
+        "missions": 18,
+        "levels": {
+          "l1": 18,
+          "l2": null,
+          "l3": 0
+        },
+        "l2_detail": {
+          "missionDelegates": null,
+          "l0Hub": "unavailable",
+          "status": "opaque",
+          "knownMissionDelegates": 26,
+          "observedChildSessions": 22,
+          "provenance": "host-child-session-transcripts",
+          "reasons": [
+            "transcript_tail_window"
+          ],
+          "taskAgents": null,
+          "taskAgentsComplete": false
+        },
+        "tmux_panes": 19,
+        "screenshot": "out/showcase/wall/wall-window-3440.png",
+        "screenshot_sha256": "a6019c32080007cf0d5621ddab33cc057f1e04686adeb316a7e64e9bb8a1ea2b",
+        "status_file": "out/showcase/wall/status-live.json",
+        "peeks": [
+          "out/showcase/wall/peek-01.txt",
+          "out/showcase/wall/peek-05.txt",
+          "out/showcase/wall/peek-10.txt"
+        ],
+        "steer_log": "out/showcase/wall/steers.log",
+        "worktrees": ".tower/showcase-wt/inst-01..18 (branches ufo/showcase-inst-01..18)"
+      }
+    },
+    {
+      "id": "S8-ytchan-demo-package",
+      "status": "measured",
+      "detail": {
+        "package": "out/showcase/ytchan",
+        "files": 100,
+        "size_bytes": 43561650,
+        "manifest_summary": {
+          "platforms": 5,
+          "videos": 5,
+          "videos_verified": 5,
+          "covers": 5,
+          "metadata": 5,
+          "upload_reports": 15,
+          "upload_live": 0,
+          "assets": 22,
+          "all_checks_ok": true
+        },
+        "verifies": {
+          "youtube": true,
+          "vimeo": true,
+          "tiktok": true,
+          "x": true,
+          "pornhub": true
+        },
+        "uploads_dry_run": 15,
+        "uploads_live": 0,
+        "upload_codes": {
+          "webbridge:dry_run:0": 5,
+          "api:unavailable:3": 4,
+          "agent-browser:dry_run:0": 5,
+          "api:dry_run:0": 1
+        },
+        "sha256sums_entries": 46,
+        "evidence": "out/showcase/ytchan/evidence/ufotmux-showcase-2026-12-18.json",
+        "manifest": "out/showcase/ytchan/manifest.json"
+      }
+    }
+  ],
+  "limits": [
+    "No live uploads or publications were executed; all upload reports are dry runs.",
+    "No paid image generation was executed (AMR image quota previously returned HTTP 402 insufficient_balance).",
+    "No DualSense hardware is attached; spatial validation uses rosebutton fixtures and geometry parity.",
+    "The UFO wall showcase uses a self-contained snapshot of the sighting tooling with windowPaneCeiling and maxConcurrentL1 raised from 16 to 18 to fit the 21:9 3x6 grid; 18 convenience missions run under a bounds overlay (task.maxConcurrency=1, maxRecursionDepth=2, advisor off)."
+  ]
+}

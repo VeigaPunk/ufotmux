@@ -1,0 +1,1060 @@
+{
+  "kind": "ufotmux-showcase-manifest",
+  "schema_version": 1,
+  "generated_at": "2026-12-18T22:04:38Z",
+  "root": ".",
+  "paths_relative_to": "package-root",
+  "source_clip": {
+    "name": "source/showcase-source.mp4",
+    "sha256": "9d32c002c483c92180bbc34af410fbdef46a668642384e8afe23ee686cf35723",
+    "bytes": 2062452,
+    "duration_seconds": 60.0,
+    "trim": {
+      "source_start_seconds": 0,
+      "source_end_seconds": 60,
+      "duration_seconds": 60,
+      "source_start_time": "00:00",
+      "source_end_time": "01:00",
+      "duration_time": "01:00"
+    }
+  },
+  "timeline": {
+    "relative_path": "assets/timeline.json",
+    "sha256": "6e0f29fae332573b59ca15bd785b488d8440ce7fac1e7144a46f7da2a464cefc"
+  },
+  "platforms": {
+    "youtube": {
+      "video": {
+        "relative_path": "deliverables/youtube/video/showcase-youtube.mp4",
+        "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+        "bytes": 5123585,
+        "verify_ok": true
+      },
+      "cover": {
+        "relative_path": "deliverables/youtube/cover/youtube-cover.jpg",
+        "sha256": "8783e9e1b77e2d1e5baeda115aefee7646651aca11ff33ca23d3f25852789bd0",
+        "bytes": 195553,
+        "sidecar": "deliverables/youtube/cover/youtube-cover.jpg.generation.json"
+      },
+      "metadata": {
+        "relative_path": "deliverables/youtube/metadata/youtube.metadata.json",
+        "synthetic_media": {
+          "declared": true,
+          "field": "status.containsSyntheticMedia",
+          "value": true,
+          "surface": "api",
+          "assets": [
+            {
+              "role": "cover",
+              "model": "title-band",
+              "sha256": "8783e9e1b77e2d1e5baeda115aefee7646651aca11ff33ca23d3f25852789bd0"
+            }
+          ],
+          "operator_required": null
+        }
+      },
+      "uploads": [
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "youtube",
+          "surface": "webbridge",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing sent; rerun with --execute --yes to attach the file",
+            "platform": "youtube",
+            "session": "trndsttr-media",
+            "entry_url": "https://studio.youtube.com/",
+            "file": {
+              "name": "showcase-youtube.mp4",
+              "bytes": 5123585
+            },
+            "steps": [
+              "find_tab or navigate(newTab) in the owned session",
+              "snapshot + read-only file-input probe",
+              "upload(selector, files=[file]) with --selector or the single input[type=file]"
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "youtube",
+              "surface": "api",
+              "field": "status.containsSyntheticMedia",
+              "value": true,
+              "operator_step": "In YouTube Studio, open Attributes and set 'AI use' to 'Yes' (Altered or synthetic content) before publishing. The Data API upload sends status.containsSyntheticMedia when --synthetic-media is passed; browser handoffs leave the Studio control to the operator. See https://support.google.com/youtube/answer/14328491",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "status": {
+                  "containsSyntheticMedia": true
+                }
+              },
+              "control_evidence": "documented"
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "youtube",
+          "surface": "api",
+          "executed": false,
+          "exit_code": 3,
+          "result": {
+            "success": false,
+            "code": "unavailable",
+            "message": "environment variable YOUTUBE_ACCESS_TOKEN is not set; nothing was sent",
+            "platform": "youtube",
+            "token_env": "YOUTUBE_ACCESS_TOKEN",
+            "token_env_present": false,
+            "evidence": "unavailable",
+            "reason": "videos.insert needs an OAuth access token with the youtube.upload scope",
+            "upstream_docs": [
+              "https://developers.google.com/youtube/v3/docs/videos/insert",
+              "https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol"
+            ],
+            "see": "docs/FALLBACKS.md",
+            "synthetic_media": {
+              "declared": true,
+              "platform": "youtube",
+              "surface": "api",
+              "field": "status.containsSyntheticMedia",
+              "value": true,
+              "operator_step": "In YouTube Studio, open Attributes and set 'AI use' to 'Yes' (Altered or synthetic content) before publishing. The Data API upload sends status.containsSyntheticMedia when --synthetic-media is passed; browser handoffs leave the Studio control to the operator. See https://support.google.com/youtube/answer/14328491",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "status": {
+                  "containsSyntheticMedia": true
+                }
+              },
+              "control_evidence": "documented"
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "youtube",
+          "surface": "agent-browser",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing launched; rerun with --execute --yes to attach the file",
+            "platform": "youtube",
+            "session": "trndsttr-media-youtube",
+            "entry_url": "https://studio.youtube.com/",
+            "file": {
+              "name": "showcase-youtube.mp4",
+              "bytes": 5123585
+            },
+            "commands": [
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-youtube",
+                "--json",
+                "open",
+                "https://studio.youtube.com/"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-youtube",
+                "--json",
+                "get",
+                "count",
+                "input[type=file]"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-youtube",
+                "--json",
+                "upload",
+                "input[type=file]",
+                "/home/vgpnk/Projects/ufotmux/out/showcase/ytchan/deliverables/youtube/video/showcase-youtube.mp4"
+              ]
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "youtube",
+              "surface": "api",
+              "field": "status.containsSyntheticMedia",
+              "value": true,
+              "operator_step": "In YouTube Studio, open Attributes and set 'AI use' to 'Yes' (Altered or synthetic content) before publishing. The Data API upload sends status.containsSyntheticMedia when --synthetic-media is passed; browser handoffs leave the Studio control to the operator. See https://support.google.com/youtube/answer/14328491",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "status": {
+                  "containsSyntheticMedia": true
+                }
+              },
+              "control_evidence": "documented"
+            }
+          }
+        }
+      ]
+    },
+    "vimeo": {
+      "video": {
+        "relative_path": "deliverables/vimeo/video/showcase-vimeo.mp4",
+        "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+        "bytes": 5123585,
+        "verify_ok": true
+      },
+      "cover": {
+        "relative_path": "deliverables/vimeo/cover/vimeo-cover.jpg",
+        "sha256": "b8d783641eec830d10d3099ba290d9272d48a725f4ae068420e6e744a319f839",
+        "bytes": 75623,
+        "sidecar": "deliverables/vimeo/cover/vimeo-cover.jpg.generation.json"
+      },
+      "metadata": {
+        "relative_path": "deliverables/vimeo/metadata/vimeo.metadata.json",
+        "synthetic_media": {
+          "declared": true,
+          "field": "Includes AI-generated content that appears real",
+          "value": true,
+          "surface": "web",
+          "assets": [
+            {
+              "role": "cover",
+              "model": "title-band",
+              "sha256": "b8d783641eec830d10d3099ba290d9272d48a725f4ae068420e6e744a319f839"
+            }
+          ],
+          "operator_required": "vimeo exposes 'Includes AI-generated content that appears real' only in its web/app UI; the operator must set it to true when publishing"
+        }
+      },
+      "uploads": [
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "vimeo",
+          "surface": "webbridge",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing sent; rerun with --execute --yes to attach the file",
+            "platform": "vimeo",
+            "session": "trndsttr-media",
+            "entry_url": "https://vimeo.com/upload",
+            "file": {
+              "name": "showcase-vimeo.mp4",
+              "bytes": 5123585
+            },
+            "steps": [
+              "find_tab or navigate(newTab) in the owned session",
+              "snapshot + read-only file-input probe",
+              "upload(selector, files=[file]) with --selector or the single input[type=file]"
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "vimeo",
+              "surface": "web",
+              "field": "Includes AI-generated content that appears real",
+              "value": true,
+              "operator_step": "In Vimeo video settings open Content and tick 'Includes AI-generated content that appears real', then choose Audio and/or Visuals; the API cannot set it, so confirm before publishing.",
+              "acknowledged": true,
+              "evidence": "operator_required"
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "vimeo",
+          "surface": "api",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "no request sent; rerun with --execute --yes to upload",
+            "platform": "vimeo",
+            "file": {
+              "name": "showcase-vimeo.mp4",
+              "bytes": 5123585
+            },
+            "token_env": "VIMEO_ACCESS_TOKEN",
+            "token_env_present": false,
+            "requests": [
+              {
+                "method": "GET",
+                "url": "https://api.vimeo.com/oauth/verify",
+                "purpose": "confirm upload+edit scopes",
+                "headers": {
+                  "Authorization": "bearer <from $VIMEO_ACCESS_TOKEN>",
+                  "Accept": "application/vnd.vimeo.*+json;version=3.4"
+                }
+              },
+              {
+                "method": "POST",
+                "url": "https://api.vimeo.com/me/videos",
+                "purpose": "create placeholder",
+                "headers": {
+                  "Authorization": "bearer <from $VIMEO_ACCESS_TOKEN>",
+                  "Accept": "application/vnd.vimeo.*+json;version=3.4",
+                  "Content-Type": "application/json"
+                },
+                "body": {
+                  "upload": {
+                    "approach": "tus",
+                    "size": 5123585
+                  },
+                  "name": "UFOTMUX SHOWCASE \u2014 bettermux \u00d7 rosebutton \u00d7 omegag",
+                  "privacy": {
+                    "view": "nobody"
+                  }
+                }
+              },
+              {
+                "method": "PATCH",
+                "url": "{upload.upload_link}",
+                "purpose": "stream file bytes",
+                "headers": {
+                  "Tus-Resumable": "1.0.0",
+                  "Upload-Offset": "0",
+                  "Content-Type": "application/offset+octet-stream",
+                  "Content-Length": "5123585"
+                }
+              },
+              {
+                "method": "HEAD",
+                "url": "{upload.upload_link}",
+                "purpose": "verify Upload-Offset == Upload-Length",
+                "headers": {
+                  "Tus-Resumable": "1.0.0",
+                  "Accept": "application/vnd.vimeo.*+json;version=3.4"
+                }
+              }
+            ],
+            "docs": "https://developer.vimeo.com/api/upload/videos",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "vimeo",
+              "surface": "web",
+              "field": "Includes AI-generated content that appears real",
+              "value": true,
+              "operator_step": "In Vimeo video settings open Content and tick 'Includes AI-generated content that appears real', then choose Audio and/or Visuals; the API cannot set it, so confirm before publishing.",
+              "acknowledged": true,
+              "evidence": "operator_required"
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "vimeo",
+          "surface": "agent-browser",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing launched; rerun with --execute --yes to attach the file",
+            "platform": "vimeo",
+            "session": "trndsttr-media-vimeo",
+            "entry_url": "https://vimeo.com/upload",
+            "file": {
+              "name": "showcase-vimeo.mp4",
+              "bytes": 5123585
+            },
+            "commands": [
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-vimeo",
+                "--json",
+                "open",
+                "https://vimeo.com/upload"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-vimeo",
+                "--json",
+                "get",
+                "count",
+                "input[type=file]"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-vimeo",
+                "--json",
+                "upload",
+                "input[type=file]",
+                "/home/vgpnk/Projects/ufotmux/out/showcase/ytchan/deliverables/vimeo/video/showcase-vimeo.mp4"
+              ]
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "vimeo",
+              "surface": "web",
+              "field": "Includes AI-generated content that appears real",
+              "value": true,
+              "operator_step": "In Vimeo video settings open Content and tick 'Includes AI-generated content that appears real', then choose Audio and/or Visuals; the API cannot set it, so confirm before publishing.",
+              "acknowledged": true,
+              "evidence": "operator_required"
+            }
+          }
+        }
+      ]
+    },
+    "tiktok": {
+      "video": {
+        "relative_path": "deliverables/tiktok/video/showcase-tiktok.mp4",
+        "sha256": "da79369bf4112de114aba48ca52be59c469d4b53b40b6c23bdb559e2db0c5ea5",
+        "bytes": 3759524,
+        "verify_ok": true
+      },
+      "cover": {
+        "relative_path": "deliverables/tiktok/cover/tiktok-cover.jpg",
+        "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434",
+        "bytes": 62629,
+        "sidecar": "deliverables/tiktok/cover/tiktok-cover.jpg.generation.json"
+      },
+      "metadata": {
+        "relative_path": "deliverables/tiktok/metadata/tiktok.metadata.json",
+        "synthetic_media": {
+          "declared": true,
+          "field": "post_info.is_aigc",
+          "value": true,
+          "surface": "api",
+          "assets": [
+            {
+              "role": "cover",
+              "model": "title-band",
+              "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434"
+            }
+          ],
+          "operator_required": null
+        }
+      },
+      "uploads": [
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "tiktok",
+          "surface": "webbridge",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing sent; rerun with --execute --yes to attach the file",
+            "platform": "tiktok",
+            "session": "trndsttr-media",
+            "entry_url": "https://www.tiktok.com/tiktokstudio/upload",
+            "file": {
+              "name": "showcase-tiktok.mp4",
+              "bytes": 3759524
+            },
+            "steps": [
+              "find_tab or navigate(newTab) in the owned session",
+              "snapshot + read-only file-input probe",
+              "upload(selector, files=[file]) with --selector or the single input[type=file]"
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "tiktok",
+              "surface": "api",
+              "field": "post_info.is_aigc",
+              "value": true,
+              "operator_step": "In the TikTok app, turn on More options > AI-generated content before publishing; the API field post_info.is_aigc=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "post_info": {
+                  "is_aigc": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "tiktok",
+          "surface": "api",
+          "executed": false,
+          "exit_code": 3,
+          "result": {
+            "success": false,
+            "code": "unavailable",
+            "message": "tiktok API upload is not implemented by this tool",
+            "platform": "tiktok",
+            "evidence": "unavailable",
+            "reason": "TikTok Content Posting API needs an approved app with the video.publish scope; content from unaudited clients is restricted to private viewing; not implemented locally",
+            "upstream_docs": [
+              "https://developers.tiktok.com/doc/content-posting-api-get-started",
+              "https://developers.tiktok.com/doc/content-posting-api-reference-direct-post"
+            ],
+            "see": "docs/FALLBACKS.md",
+            "synthetic_media": {
+              "declared": true,
+              "platform": "tiktok",
+              "surface": "api",
+              "field": "post_info.is_aigc",
+              "value": true,
+              "operator_step": "In the TikTok app, turn on More options > AI-generated content before publishing; the API field post_info.is_aigc=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "post_info": {
+                  "is_aigc": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "tiktok",
+          "surface": "agent-browser",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing launched; rerun with --execute --yes to attach the file",
+            "platform": "tiktok",
+            "session": "trndsttr-media-tiktok",
+            "entry_url": "https://www.tiktok.com/tiktokstudio/upload",
+            "file": {
+              "name": "showcase-tiktok.mp4",
+              "bytes": 3759524
+            },
+            "commands": [
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-tiktok",
+                "--json",
+                "open",
+                "https://www.tiktok.com/tiktokstudio/upload"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-tiktok",
+                "--json",
+                "get",
+                "count",
+                "input[type=file]"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-tiktok",
+                "--json",
+                "upload",
+                "input[type=file]",
+                "/home/vgpnk/Projects/ufotmux/out/showcase/ytchan/deliverables/tiktok/video/showcase-tiktok.mp4"
+              ]
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "tiktok",
+              "surface": "api",
+              "field": "post_info.is_aigc",
+              "value": true,
+              "operator_step": "In the TikTok app, turn on More options > AI-generated content before publishing; the API field post_info.is_aigc=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "post_info": {
+                  "is_aigc": true
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "x": {
+      "video": {
+        "relative_path": "deliverables/x/video/showcase-x.mp4",
+        "sha256": "da79369bf4112de114aba48ca52be59c469d4b53b40b6c23bdb559e2db0c5ea5",
+        "bytes": 3759524,
+        "verify_ok": true
+      },
+      "cover": {
+        "relative_path": "deliverables/x/cover/x-cover.jpg",
+        "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434",
+        "bytes": 62629,
+        "sidecar": "deliverables/x/cover/x-cover.jpg.generation.json"
+      },
+      "metadata": {
+        "relative_path": "deliverables/x/metadata/x.metadata.json",
+        "synthetic_media": {
+          "declared": true,
+          "field": "made_with_ai",
+          "value": true,
+          "surface": "api",
+          "assets": [
+            {
+              "role": "cover",
+              "model": "title-band",
+              "sha256": "6547c2d98644a9bfc173881f33c5ba67c789cbf291e05a7a03f20ad7e3b50434"
+            }
+          ],
+          "operator_required": null
+        }
+      },
+      "uploads": [
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "x",
+          "surface": "webbridge",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing sent; rerun with --execute --yes to attach the file",
+            "platform": "x",
+            "session": "trndsttr-media",
+            "entry_url": "https://x.com/compose/post",
+            "file": {
+              "name": "showcase-x.mp4",
+              "bytes": 3759524
+            },
+            "steps": [
+              "find_tab or navigate(newTab) in the owned session",
+              "snapshot + read-only file-input probe",
+              "upload(selector, files=[file]) with --selector or the single input[type=file]"
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "x",
+              "surface": "api",
+              "field": "made_with_ai",
+              "value": true,
+              "operator_step": "No documented UI toggle; disclose AI use in the post text and verify it before publishing; the API field made_with_ai=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "made_with_ai": true
+              }
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "x",
+          "surface": "api",
+          "executed": false,
+          "exit_code": 3,
+          "result": {
+            "success": false,
+            "code": "unavailable",
+            "message": "x API upload is not implemented by this tool",
+            "platform": "x",
+            "evidence": "unavailable",
+            "reason": "X API v2 chunked media upload plus POST /2/tweets needs a user-context token with media.write and tweet.write; not implemented locally (official CLI: xurl media upload)",
+            "upstream_docs": [
+              "https://docs.x.com/x-api/media/quickstart/media-upload-chunked",
+              "https://github.com/xdevplatform/xurl"
+            ],
+            "see": "docs/FALLBACKS.md",
+            "synthetic_media": {
+              "declared": true,
+              "platform": "x",
+              "surface": "api",
+              "field": "made_with_ai",
+              "value": true,
+              "operator_step": "No documented UI toggle; disclose AI use in the post text and verify it before publishing; the API field made_with_ai=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "made_with_ai": true
+              }
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "x",
+          "surface": "agent-browser",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing launched; rerun with --execute --yes to attach the file",
+            "platform": "x",
+            "session": "trndsttr-media-x",
+            "entry_url": "https://x.com/compose/post",
+            "file": {
+              "name": "showcase-x.mp4",
+              "bytes": 3759524
+            },
+            "commands": [
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-x",
+                "--json",
+                "open",
+                "https://x.com/compose/post"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-x",
+                "--json",
+                "get",
+                "count",
+                "input[type=file]"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-x",
+                "--json",
+                "upload",
+                "input[type=file]",
+                "/home/vgpnk/Projects/ufotmux/out/showcase/ytchan/deliverables/x/video/showcase-x.mp4"
+              ]
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            },
+            "synthetic_media": {
+              "declared": true,
+              "platform": "x",
+              "surface": "api",
+              "field": "made_with_ai",
+              "value": true,
+              "operator_step": "No documented UI toggle; disclose AI use in the post text and verify it before publishing; the API field made_with_ai=true is reference only and is not sent.",
+              "acknowledged": true,
+              "evidence": "operator_required",
+              "planned_api_payload": {
+                "made_with_ai": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "pornhub": {
+      "video": {
+        "relative_path": "deliverables/pornhub/video/showcase-pornhub.mp4",
+        "sha256": "501a0172620294820d6b48b6a53e31671926d5c51a49dd9e22013b9df01d2ae9",
+        "bytes": 5123585,
+        "verify_ok": true
+      },
+      "cover": {
+        "relative_path": "deliverables/pornhub/cover/pornhub-thumb-640x360.jpg",
+        "sha256": "71a3e4931f92aa65deb78b7d3d2b319c8ca4e405a4ac8ffd08627aad4f97a1ae",
+        "bytes": 60176,
+        "sidecar": null
+      },
+      "metadata": {
+        "relative_path": "deliverables/pornhub/metadata/pornhub.metadata.json",
+        "synthetic_media": null
+      },
+      "uploads": [
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "pornhub",
+          "surface": "webbridge",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing sent; rerun with --execute --yes to attach the file",
+            "platform": "pornhub",
+            "session": "trndsttr-media",
+            "entry_url": "https://www.pornhub.com/upload",
+            "file": {
+              "name": "showcase-pornhub.mp4",
+              "bytes": 5123585
+            },
+            "steps": [
+              "find_tab or navigate(newTab) in the owned session",
+              "snapshot + read-only file-input probe",
+              "upload(selector, files=[file]) with --selector or the single input[type=file]"
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            }
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "pornhub",
+          "surface": "api",
+          "executed": false,
+          "exit_code": 3,
+          "result": {
+            "success": false,
+            "code": "unavailable",
+            "message": "pornhub API upload is not implemented by this tool",
+            "platform": "pornhub",
+            "evidence": "unavailable",
+            "reason": "no public upload API is documented; use the operator-driven browser flow",
+            "upstream_docs": [],
+            "see": "docs/FALLBACKS.md"
+          }
+        },
+        {
+          "kind": "media-upload-dryrun",
+          "schema_version": 1,
+          "platform": "pornhub",
+          "surface": "agent-browser",
+          "executed": false,
+          "exit_code": 0,
+          "result": {
+            "success": true,
+            "code": "dry_run",
+            "message": "nothing launched; rerun with --execute --yes to attach the file",
+            "platform": "pornhub",
+            "session": "trndsttr-media-pornhub",
+            "entry_url": "https://www.pornhub.com/upload",
+            "file": {
+              "name": "showcase-pornhub.mp4",
+              "bytes": 5123585
+            },
+            "commands": [
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-pornhub",
+                "--json",
+                "open",
+                "https://www.pornhub.com/upload"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-pornhub",
+                "--json",
+                "get",
+                "count",
+                "input[type=file]"
+              ],
+              [
+                "agent-browser",
+                "--session",
+                "trndsttr-media-pornhub",
+                "--json",
+                "upload",
+                "input[type=file]",
+                "/home/vgpnk/Projects/ufotmux/out/showcase/ytchan/deliverables/pornhub/video/showcase-pornhub.mp4"
+              ]
+            ],
+            "handoff_required": "operator reviews the attached file, sets title/privacy/audience in the platform UI and publishes; this tool never clicks publish and does not assert publication",
+            "kind": "video",
+            "kind_source": "probe",
+            "probe": {
+              "has_video": true,
+              "has_audio": true
+            }
+          }
+        }
+      ]
+    }
+  },
+  "assets": [
+    {
+      "relative_path": "assets/background.png",
+      "sha256": "5c698c8b5d58368676ce8ce569edd5f2c912ff23091c320eaa761acd53008de2",
+      "bytes": 64929
+    },
+    {
+      "relative_path": "assets/background.png.generation.json",
+      "sha256": "05521c5006b7a7686620af485ce5ac583f1ba31748f8eae4c6bd81906d74a582",
+      "bytes": 728
+    },
+    {
+      "relative_path": "assets/chapters.json",
+      "sha256": "ee86748f7338d026b54573aa6a20aacd399351d635ecd89b52ec743faaef195c",
+      "bytes": 708
+    },
+    {
+      "relative_path": "assets/sfx/blip.wav",
+      "sha256": "edc58353d278887b7fb61392a2341af574dadc7501851f80f897766adae64f75",
+      "bytes": 30764
+    },
+    {
+      "relative_path": "assets/sfx/chime.wav",
+      "sha256": "3649f8e2c619fb6bdec7800f77297d025413b87d0f3544efaa1f32ce3a92e950",
+      "bytes": 105644
+    },
+    {
+      "relative_path": "assets/sfx/pad.wav",
+      "sha256": "7492b26144679abcdac92f68342a136d1596a651e3c62b1e39c137e51c6a060f",
+      "bytes": 11520044
+    },
+    {
+      "relative_path": "assets/sfx/sfx.json",
+      "sha256": "39f9b23d067554916d7218565d7fadd1c8e83c9662863bf11ebe99ede7519f7c",
+      "bytes": 1243
+    },
+    {
+      "relative_path": "assets/sfx/tick.wav",
+      "sha256": "881472d4c4ab20a705db9ab7051cebb6a0ef286cd4a6df2fcc706a26aad6c1ee",
+      "bytes": 17324
+    },
+    {
+      "relative_path": "assets/style.json",
+      "sha256": "8ce0a32024bc2b07c6ddc383d8b4c5b81d6618b18aa7e9fe31cdde58dfe8a47d",
+      "bytes": 2889
+    },
+    {
+      "relative_path": "assets/tags.json",
+      "sha256": "f314042d4516382d4cc2b9ab371548f149f2d0b74069e3351439ff234b5abf02",
+      "bytes": 104
+    },
+    {
+      "relative_path": "assets/timeline.json",
+      "sha256": "6e0f29fae332573b59ca15bd785b488d8440ce7fac1e7144a46f7da2a464cefc",
+      "bytes": 7231
+    },
+    {
+      "relative_path": "assets/vfx/badge.png",
+      "sha256": "7829cf65e998158b3684d5e4c55735453a43cc97fc07640650fc6444917f4463",
+      "bytes": 7557
+    },
+    {
+      "relative_path": "slides/01.png",
+      "sha256": "aa84c4b323b55092e7be40f52466a51debc10bacd097b90c9679e13ad3d6c8c4",
+      "bytes": 103530
+    },
+    {
+      "relative_path": "slides/02.png",
+      "sha256": "972cd7ae71d09622b216bfca4745001d03035d71d93d1e0b6ff143a52be19ff9",
+      "bytes": 162872
+    },
+    {
+      "relative_path": "slides/03.png",
+      "sha256": "3bf3e6a841e0ffee5e654277c339b5b56261be47f3dc707655ec818ff19717e0",
+      "bytes": 128611
+    },
+    {
+      "relative_path": "slides/04.png",
+      "sha256": "1e3a9f0bd79e7ba0f29fdcca1ba647894faa26cba5d13b184fe4f987a2df7246",
+      "bytes": 157917
+    },
+    {
+      "relative_path": "slides/05.png",
+      "sha256": "695d6b4ecb64107d15a61ba3424a48e96d6dc081c7b23d495d7682880f92b5e5",
+      "bytes": 193443
+    },
+    {
+      "relative_path": "slides/06.png",
+      "sha256": "c56f56fe282751f65d09676f72608e574e604de5fd6b1c51811f63a350415ca8",
+      "bytes": 164756
+    },
+    {
+      "relative_path": "slides/07.png",
+      "sha256": "da0924e747b92d0136784cbc1be7d4ce86a456a10640d3166a9c011d94d1b6c7",
+      "bytes": 175764
+    },
+    {
+      "relative_path": "slides/08.png",
+      "sha256": "1d4ab46dceb9a626d6dfc07b4f2bb0f353b35f64e2187ca4e8a3a36f092e9248",
+      "bytes": 716362
+    },
+    {
+      "relative_path": "slides/09.png",
+      "sha256": "85894028640c31c2e6d02d2dac04bb8dcdfb17dfe85179345d799a2deb7bf3e7",
+      "bytes": 149013
+    },
+    {
+      "relative_path": "slides/10.png",
+      "sha256": "c810ca4ef685780b36db55a7e683434b09002441e77ef59c39f770d145f66c1c",
+      "bytes": 172904
+    }
+  ],
+  "summary": {
+    "platforms": 5,
+    "videos": 5,
+    "videos_verified": 5,
+    "covers": 5,
+    "metadata": 5,
+    "upload_reports": 15,
+    "upload_live": 0,
+    "assets": 22,
+    "all_checks_ok": true
+  }
+}

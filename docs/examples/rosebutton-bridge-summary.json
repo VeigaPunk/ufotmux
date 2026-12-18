@@ -1,0 +1,24 @@
+{
+  "bridge_version": "tmux 3.7",
+  "prefix": "prefix C-b",
+  "prefix2": "prefix2 None",
+  "listKeysLines": 287,
+  "listCommandsLines": 91,
+  "bettermux_bindings": 11,
+  "errors": [],
+  "usedProbe": false,
+  "probeSocket": null,
+  "unauth_health_http": 401,
+  "health": {
+    "ok": true,
+    "service": "rosebutton-bridge",
+    "version": 1,
+    "cdpUrl": "http://127.0.0.1:9222",
+    "evdev": {
+      "enabled": false,
+      "discoveryError": null,
+      "devices": []
+    },
+    "sessions": 0
+  }
+}
