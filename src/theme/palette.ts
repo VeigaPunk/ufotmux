@@ -92,6 +92,32 @@ function deriveAlert(bgRgb: Rgb): Rgb {
   return WHITE;
 }
 
+function deriveMuted(baseRgb: Rgb, bgRgb: Rgb, fgRgb: Rgb): Rgb {
+  const bgEqualsBase =
+    baseRgb[0] === bgRgb[0] && baseRgb[1] === bgRgb[1] && baseRgb[2] === bgRgb[2];
+  const initial = bgEqualsBase ? mix(baseRgb, fgRgb, 0.45) : mix(baseRgb, bgRgb, 0.45);
+  if (contrastRatio(initial, bgRgb) >= 2) return initial;
+  for (let step = 1; step <= 20; step += 1) {
+    const candidate = mix(initial, fgRgb, step / 20);
+    if (contrastRatio(candidate, bgRgb) >= 2) return candidate;
+  }
+  return fgRgb;
+}
+
+/**
+ * Assemble a theme from its source label and resolved base colour.
+ *
+ * `bg` is the base when its luminance is below 0.15, otherwise the base
+ * darkened 70%. `fg` lightens toward white until it reaches 7:1 against `bg`
+ * (falling back to `#f5f5f5`). `muted` mixes 45% of the base toward `bg`,
+ * except when `bg` and the base have identical RGB (dark base where `bg` is
+ * the base), where mixing toward `bg` would collapse `muted` onto `bg`; in
+ * that case `muted` mixes 45% of the base toward `fg` instead. If the result
+ * is still below 2:1 against `bg` (near the 0.15 luminance threshold), `muted`
+ * is nudged toward `fg` until it reaches 2:1.
+ * `accent` is the base, and `alert` starts at `#e63946` (then `#ff6b6b`, then
+ * progressively lighter) until it reaches 4.5:1 against `bg`.
+ */
 function buildTheme(source: string, base: ThemeColor): ThemeModel {
   const baseRgb: Rgb = [base.rgb[0], base.rgb[1], base.rgb[2]];
   const bgIsBase = relativeLuminance(baseRgb) < 0.15;
@@ -101,7 +127,7 @@ function buildTheme(source: string, base: ThemeColor): ThemeModel {
   const bgRgb: Rgb = [bg.rgb[0], bg.rgb[1], bg.rgb[2]];
 
   const fgRgb = deriveForeground(baseRgb, bgRgb);
-  const mutedRgb = mix(baseRgb, bgRgb, 0.45);
+  const mutedRgb = deriveMuted(baseRgb, bgRgb, fgRgb);
   const alertRgb = deriveAlert(bgRgb);
 
   const roles: ThemeRoles = {
@@ -129,8 +155,11 @@ function buildTheme(source: string, base: ThemeColor): ThemeModel {
  * `bg` is the base itself when its luminance is below 0.15, otherwise the base
  * darkened 70%. `fg` lightens toward white until it reaches 7:1 against `bg`
  * (or falls back to `#f5f5f5`), `accent` is the base, `muted` mixes 45% of the
- * base toward `bg`, and `alert` starts at `#e63946` (then `#ff6b6b`, then
- * progressively lighter) until it reaches 4.5:1 against `bg`.
+ * base toward `bg` (or toward `fg` when `bg` and the base have identical RGB,
+ * so `muted` never collapses onto `bg`; if still below 2:1 it is nudged toward
+ * `fg` until it reaches 2:1), and `alert` starts at `#e63946`
+ * (then `#ff6b6b`, then progressively lighter) until it reaches 4.5:1
+ * against `bg`.
  */
 export function themeFromColor(input: string): ThemeModel {
   const base = themeColorFromText(input);
@@ -143,7 +172,9 @@ export function themeFromColor(input: string): ThemeModel {
  * Without coordinates the centre pixel (`floor(width/2)`, `floor(height/2)`) is
  * sampled. Given coordinates must be integers inside the image bounds; anything
  * else throws a RangeError. `source` is `image:<path>` for the default centre
- * or `<path>@<x>,<y>` when explicit coordinates are supplied.
+ * or `<path>@<x>,<y>` when explicit coordinates are supplied. The pixel's RGB
+ * channels are used directly; alpha does not affect the derived theme because
+ * `ThemeColor` carries no alpha channel.
  */
 export function themeFromImage(pngPath: string, opts: { x?: number; y?: number } = {}): ThemeModel {
   const { width, height } = readPngDimensions(pngPath);

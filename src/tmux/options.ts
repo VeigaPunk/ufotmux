@@ -1,4 +1,5 @@
 import type { OptionLineResult, TmuxCapabilities } from "../contracts";
+import { tmuxVersionLabel } from "./version";
 
 export type OptionScope = "session" | "window" | "server";
 
@@ -66,10 +67,11 @@ export function gateOptionLines(
 ): OptionLineResult {
   const lines: string[] = [];
   const skipped: { name: string; reason: string }[] = [];
-  const promptSupported = caps.facets.prompt_cursor_options?.supported === true;
+  const facets = caps.facets;
+  const promptSupported = facets?.prompt_cursor_options?.supported === true;
   const promptCommandColourSupported =
-    caps.facets.prompt_command_cursor_colour?.supported === true;
-  const versionLabel = caps.tmux?.version?.raw ?? "unknown tmux";
+    facets?.prompt_command_cursor_colour?.supported === true;
+  const versionLabel = tmuxVersionLabel(caps.tmux?.version);
 
   const style = opts.cursorStyle;
   if (style !== undefined) {

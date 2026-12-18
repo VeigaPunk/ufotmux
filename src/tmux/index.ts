@@ -1,4 +1,4 @@
-export { compareVersions, parseTmuxVersion } from "./version";
+export { compareVersions, parseTmuxVersion, tmuxVersionLabel } from "./version";
 export {
   deriveCapabilities,
   parseDecrqm12Reply,

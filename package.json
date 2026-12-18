@@ -8,7 +8,8 @@
     "test": "bun test",
     "cli": "bun bin/bettermux.ts",
     "verify": "bun scripts/verify-all.ts",
-    "verify:wall": "bun scripts/verify-wall.ts"
+    "verify:wall": "bun scripts/verify-wall.ts",
+    "verify:theme": "bun scripts/verify-theme.ts"
   },
   "engines": {
     "node": ">=24"

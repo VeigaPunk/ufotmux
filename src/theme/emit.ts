@@ -6,6 +6,7 @@
  * not exist on the probed tmux version are reported in `skipped`, never emitted.
  */
 import type { ThemeColor, ThemeEmitResult, ThemeModel, TmuxCapabilities } from "../contracts.ts";
+import { tmuxVersionLabel } from "../tmux/version.ts";
 import { contrastRatio } from "./palette.ts";
 
 function hexToken(color: ThemeColor, role: string): string {
@@ -14,17 +15,29 @@ function hexToken(color: ThemeColor, role: string): string {
       `emitThemeLines: role ${role} has invalid hex colour ${JSON.stringify(color.hex6)}`,
     );
   }
-  return color.hex6.toLowerCase();
-}
-
-function versionLabel(caps: TmuxCapabilities): string {
-  const version = caps.tmux?.version;
-  if (version === undefined) return "unknown";
-  const raw = typeof version.raw === "string" ? version.raw.trim() : "";
-  if (raw !== "") return raw.replace(/^tmux\s+/i, "");
-  const parts = [version.major, version.minor];
-  if (version.patch) parts.push(version.patch);
-  return parts.join(".");
+  const hex = color.hex6.toLowerCase();
+  const expected = [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+  const rgb = color.rgb;
+  const matchesHex =
+    Array.isArray(rgb) &&
+    rgb.length === 3 &&
+    rgb.every(
+      (channel, index) =>
+        Number.isInteger(channel) &&
+        channel >= 0 &&
+        channel <= 255 &&
+        channel === expected[index],
+    );
+  if (!matchesHex) {
+    throw new Error(
+      `emitThemeLines: role ${role} rgb ${JSON.stringify(rgb)} does not match hex6 ${JSON.stringify(color.hex6)}`,
+    );
+  }
+  return hex;
 }
 
 /**
@@ -54,10 +67,10 @@ export function emitThemeLines(theme: ThemeModel, caps: TmuxCapabilities): Theme
     `set -g cursor-style block`,
   ];
   const skipped: { name: string; reason: string }[] = [];
-  const version = versionLabel(caps);
-  const facets = caps.facets ?? {};
+  const version = tmuxVersionLabel(caps.tmux?.version);
+  const facets = caps.facets;
 
-  if (facets.prompt_cursor_options?.supported === true) {
+  if (facets?.prompt_cursor_options?.supported === true) {
     lines.push(`set -g prompt-cursor-style block`);
     lines.push(`set -g prompt-cursor-colour "${fgHex}"`);
   } else {
@@ -66,7 +79,7 @@ export function emitThemeLines(theme: ThemeModel, caps: TmuxCapabilities): Theme
     skipped.push({ name: "prompt-cursor-colour", reason });
   }
 
-  if (facets.prompt_command_cursor_colour?.supported === true) {
+  if (facets?.prompt_command_cursor_colour?.supported === true) {
     lines.push(`set -g prompt-command-cursor-colour "${fgHex}"`);
   } else {
     skipped.push({
