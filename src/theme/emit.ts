@@ -4,6 +4,9 @@
  * Every colour is a truecolor `#rrggbb` token quoted so tmux does not read the
  * leading `#` as a comment (verified on tmux 3.4, 3.7 and 3.8). Options that do
  * not exist on the probed tmux version are reported in `skipped`, never emitted.
+ * The active pane border uses `accent` only when it reaches 3:1 against `bg`;
+ * otherwise it falls back to `fg` so dark base themes do not produce an
+ * invisible 1:1 border.
  */
 import type { ThemeColor, ThemeEmitResult, ThemeModel, TmuxCapabilities } from "../contracts.ts";
 import { contrastRatio } from "./palette.ts";
@@ -27,6 +30,8 @@ function versionLabel(caps: TmuxCapabilities): string {
   return parts.join(".");
 }
 
+const BORDER_MIN_CONTRAST = 3;
+
 /**
  * Emit tmux `set -g` style lines for a theme, gated by `caps.facets`.
  *
@@ -40,6 +45,8 @@ export function emitThemeLines(theme: ThemeModel, caps: TmuxCapabilities): Theme
   const fgHex = hexToken(fg, "fg");
   const accentHex = hexToken(accent, "accent");
   const mutedHex = hexToken(muted, "muted");
+  const activeBorderHex =
+    contrastRatio(accent.rgb, bg.rgb) >= BORDER_MIN_CONTRAST ? accentHex : fgHex;
 
   const messageStyle =
     contrastRatio(accent.rgb, bg.rgb) >= 4.5
@@ -48,7 +55,7 @@ export function emitThemeLines(theme: ThemeModel, caps: TmuxCapabilities): Theme
   const lines: string[] = [
     `set -g status-style "bg=${bgHex},fg=${fgHex}"`,
     `set -g pane-border-style "fg=${mutedHex}"`,
-    `set -g pane-active-border-style "fg=${accentHex},bold"`,
+    `set -g pane-active-border-style "fg=${activeBorderHex},bold"`,
     `set -g message-style "${messageStyle}"`,
     `set -g cursor-colour "${fgHex}"`,
     `set -g cursor-style block`,
