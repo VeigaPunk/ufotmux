@@ -9,7 +9,8 @@
  * (`mapper.rs:811-817`), so `profiles` alone activates P2..P5.
  */
 import type { OmegaGConfigOptions, OmegaGConfigResult } from "../contracts.ts";
-import { parseOmegaGCombo } from "./keys-compat.ts";
+import { omegaGTmuxAction, validateOmegaGAction } from "./actions.ts";
+import { parseOmegaGCombo, trimOmegaGWhitespace } from "./keys-compat.ts";
 
 /** The 21 DualSense controls accepted by omegag `[buttons]` (config.rs:219-264). */
 export const OMEGAG_BUTTON_CONTROLS = [
@@ -38,33 +39,33 @@ const BETTERMUX_WINDOW_WILDCARD = "main";
 
 function defaultButtons(session: string, window: string): Record<string, string> {
   return {
-    l1: `tmux:previous-window -t ${session}`,
+    l1: omegaGTmuxAction(["previous-window", "-t", session]),
     l1_long: "",
-    r1: `tmux:next-window -t ${session}`,
+    r1: omegaGTmuxAction(["next-window", "-t", session]),
     r1_long: "",
-    l2: `tmux:resize-pane -t ${window} -L 2`,
+    l2: omegaGTmuxAction(["resize-pane", "-t", window, "-L", "2"]),
     l2_long: "",
-    r2: `tmux:resize-pane -t ${window} -R 2`,
+    r2: omegaGTmuxAction(["resize-pane", "-t", window, "-R", "2"]),
     r2_long: "",
-    square: `tmux:resize-pane -Z -t ${window}`,
+    square: omegaGTmuxAction(["resize-pane", "-Z", "-t", window]),
     square_long: "",
-    share: `tmux:new-window -t ${session}`,
+    share: omegaGTmuxAction(["new-window", "-t", session]),
     share_long: "",
-    options: `tmux:select-layout -t ${window} tiled`,
+    options: omegaGTmuxAction(["select-layout", "-t", window, "tiled"]),
     options_long: "",
-    cross: `tmux:display-message -t ${window} bettermux`,
+    cross: omegaGTmuxAction(["display-message", "-t", window, "bettermux"]),
     cross_long: "",
-    circle: `tmux:copy-mode -t ${window}`,
+    circle: omegaGTmuxAction(["copy-mode", "-t", window]),
     circle_long: "",
-    triangle: `tmux:split-window -h -t ${window}`,
+    triangle: omegaGTmuxAction(["split-window", "-h", "-t", window]),
     triangle_long: "",
-    l3: `tmux:last-window -t ${session}`,
+    l3: omegaGTmuxAction(["last-window", "-t", session]),
     l3_long: "",
     r3: "",
     r3_long: "",
     ps: "profile:next",
     ps_long: "",
-    touchpad: `tmux:copy-mode -t ${window}`,
+    touchpad: omegaGTmuxAction(["copy-mode", "-t", window]),
     touchpad_long: "",
     mute: "mic:toggle",
     mute_long: "",
@@ -72,13 +73,13 @@ function defaultButtons(session: string, window: string): Record<string, string>
     l2_full_long: "",
     r2_full: "",
     r2_full_long: "",
-    dpad_up: `tmux:select-pane -t ${window} -U`,
+    dpad_up: omegaGTmuxAction(["select-pane", "-t", window, "-U"]),
     dpad_up_long: "",
-    dpad_down: `tmux:select-pane -t ${window} -D`,
+    dpad_down: omegaGTmuxAction(["select-pane", "-t", window, "-D"]),
     dpad_down_long: "",
-    dpad_left: `tmux:select-pane -t ${window} -L`,
+    dpad_left: omegaGTmuxAction(["select-pane", "-t", window, "-L"]),
     dpad_left_long: "",
-    dpad_right: `tmux:select-pane -t ${window} -R`,
+    dpad_right: omegaGTmuxAction(["select-pane", "-t", window, "-R"]),
     dpad_right_long: "",
   };
 }
@@ -144,7 +145,7 @@ interface PrefixConversion {
 
 /** Convert tmux prefix notation (`C-Space`, `C-b`, `M-C-a`) to omegag plus notation. */
 function convertTmuxPrefix(rawPrefix: string): PrefixConversion {
-  const raw = rawPrefix.trim();
+  const raw = trimOmegaGWhitespace(rawPrefix);
   if (raw === "" || raw.toLowerCase() === "none") return { value: null };
   // Already omegag/plus notation such as "Ctrl+B" or "Ctrl+Space".
   if (/^(?:ctrl|control|alt|shift|super|meta|win|windows)\+/i.test(raw)) {
@@ -152,6 +153,7 @@ function convertTmuxPrefix(rawPrefix: string): PrefixConversion {
       ? { value: null, error: `unsupported tmux prefix "${rawPrefix}"` }
       : { value: raw };
   }
+  const parsedRaw = parseOmegaGCombo(raw);
   let rest = raw;
   const mods: string[] = [];
   for (;;) {
@@ -171,7 +173,20 @@ function convertTmuxPrefix(rawPrefix: string): PrefixConversion {
   if (rest === "" || (mods.length > 0 && rest === "+")) {
     return { value: null, error: `unsupported tmux prefix "${rawPrefix}"` };
   }
-  const converted = mods.length > 0 ? [...mods, rest].join("+") : rest;
+  let converted: string;
+  if (mods.length === 0) {
+    converted = raw;
+  } else if (mods.includes("Ctrl")) {
+    converted = [...mods, rest].join("+");
+  } else if (parsedRaw !== null) {
+    // tmux `M-`/`S-`/`M-S-` expand single characters (`M-A` -> Alt+Shift+a,
+    // `M-!` -> Alt+Shift+1), so rebuild from the parsed key ids to keep Shift.
+    converted = parsedRaw
+      .map((id) => (id.startsWith("Char:") ? id.slice(5) : id))
+      .join("+");
+  } else {
+    converted = [...mods, rest].join("+");
+  }
   if (parseOmegaGCombo(converted) === null) {
     return { value: null, error: `unsupported tmux prefix "${rawPrefix}"` };
   }
@@ -247,7 +262,45 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
       warnings.push(`button "${key}" value must be a string; ignored`);
       continue;
     }
+    if (value === "") {
+      buttons[key] = "";
+      continue;
+    }
+    const validation = validateOmegaGAction(value);
+    if (!validation.ok) {
+      warnings.push(`button "${key}" invalid action (${validation.error}); ignored`);
+      continue;
+    }
     buttons[key] = value;
+  }
+
+  for (const control of OMEGAG_BUTTON_CONTROLS) {
+    const longKey = `${control}_long`;
+    let long = buttons[longKey]!;
+    if (long === "") continue;
+    const base = buttons[control]!;
+    if (base !== "") {
+      const baseValidation = validateOmegaGAction(base);
+      if (baseValidation.kind === "hold" || baseValidation.kind === "repeat") {
+        warnings.push(
+          `button "${longKey}" ignored: base "${control}" is a ${baseValidation.kind}: mapping`,
+        );
+        buttons[longKey] = "";
+        long = "";
+      }
+    }
+    if (long === "") continue;
+    const longValidation = validateOmegaGAction(long);
+    if (
+      longValidation.kind === "hold" ||
+      longValidation.kind === "repeat" ||
+      longValidation.kind === "profile"
+    ) {
+      warnings.push(
+        `button "${longKey}" ignored: ${longValidation.kind}: mappings cannot be used for long press`,
+      );
+      buttons[longKey] = "";
+    }
   }
 
   const lines: string[] = [];

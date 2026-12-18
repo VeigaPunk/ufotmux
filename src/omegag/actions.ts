@@ -3,17 +3,53 @@
  * `commands::parse_argv` and a validator for the action grammar in
  * `mapper.rs::resolve_grammar`.
  */
-import { parseOmegaGCombo } from "./keys-compat.ts";
+import {
+  isOmegaGWhitespace,
+  parseOmegaGCombo,
+  splitOmegaGWhitespace,
+} from "./keys-compat.ts";
 
 /** Validation result for one omegag button action string. */
 export interface OmegaGActionValidation {
   ok: boolean;
-  /** Recognized kind: empty, macro, workspace, text, line, hold, repeat, seq, exec, sh, hypr, tmux, mouse, rumble, profile, launcher, mic, keys. */
+  /** Recognized kind: empty, tmux-action, macro, workspace, text, line, hold, repeat, seq, exec, sh, hypr, tmux, mouse, rumble, profile, launcher, mic, keys. */
   kind?: string;
   error?: string;
 }
 
-const WHITESPACE = /\s/;
+/**
+ * Built-in tmux action names from omegag `mapper.rs::default_key_for_action`
+ * (exact strings, plus first-token fallback for values such as
+ * `new-window -c /tmp`). These are resolved before the explicit grammar.
+ */
+const BUILTIN_TMUX_ACTIONS: Record<string, true> = Object.fromEntries(
+  [
+    "previous-window",
+    "next-window",
+    "new-window",
+    "new-window -c ~",
+    "new-window -c ~/",
+    "new-window -c $HOME",
+    'new-window -c "$HOME"',
+    "kill-window",
+    "copy-mode",
+    "resize-pane -Z",
+    "last-pane",
+    "select-pane",
+    "last-window",
+    "detach-client",
+    "split-window -h",
+    "split-window -h -c",
+    "split-window -v",
+    "split-window -v -c",
+  ].map((name) => [name, true as const]),
+);
+
+function isBuiltinTmuxAction(value: string): boolean {
+  if (BUILTIN_TMUX_ACTIONS[value] === true) return true;
+  const base = splitOmegaGWhitespace(value)[0];
+  return base !== undefined && base !== value && BUILTIN_TMUX_ACTIONS[base] === true;
+}
 
 /**
  * Shell-like tokenizer mirroring omegag `commands::parse_argv`: single quotes
@@ -67,7 +103,7 @@ export function tokenizeOmegaGArgv(value: string): string[] {
       if (i >= chars.length) throw new Error("trailing backslash");
       word += chars[i++]!;
       started = true;
-    } else if (WHITESPACE.test(c)) {
+    } else if (isOmegaGWhitespace(c)) {
       if (started) {
         words.push(word);
         word = "";
@@ -93,14 +129,23 @@ export function tokenizeOmegaGArgv(value: string): string[] {
 export function quoteOmegaGArgv(argv: string[]): string {
   return argv
     .map((token) => {
-      if (token !== "" && !/[\s'"\\]/.test(token)) return token;
+      const needsQuoting =
+        token === "" ||
+        Array.from(token).some(
+          (c) => isOmegaGWhitespace(c) || c === "'" || c === '"' || c === "\\",
+        );
+      if (!needsQuoting) return token;
       if (!token.includes("'")) return `'${token}'`;
       return `"${token.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     })
     .join(" ");
 }
 
-/** Build an omegag `tmux:` action from an argv array. */
+/**
+ * Build an omegag `tmux:` action from an argv array. An empty argv yields
+ * `"tmux:"` (omegag would spawn bare `tmux`); `validateOmegaGAction` rejects
+ * that for emitter safety, so callers must guard empty argv.
+ */
 export function omegaGTmuxAction(argv: string[]): string {
   return `tmux:${quoteOmegaGArgv(argv)}`;
 }
@@ -114,7 +159,7 @@ function parseMacro(body: string): string | null {
   let i = 0;
   let steps = 0;
   while (i < chars.length) {
-    while (i < chars.length && WHITESPACE.test(chars[i]!)) i++;
+    while (i < chars.length && isOmegaGWhitespace(chars[i]!)) i++;
     if (i >= chars.length) break;
     if (chars[i] === '"') {
       i++;
@@ -134,14 +179,14 @@ function parseMacro(body: string): string | null {
         }
       }
       if (!closed) return "unterminated macro text quote";
-      if (i < chars.length && !WHITESPACE.test(chars[i]!)) {
+      if (i < chars.length && !isOmegaGWhitespace(chars[i]!)) {
         return "macro text must be followed by whitespace";
       }
       steps++;
       continue;
     }
     const start = i;
-    while (i < chars.length && !WHITESPACE.test(chars[i]!)) i++;
+    while (i < chars.length && !isOmegaGWhitespace(chars[i]!)) i++;
     const token = chars.slice(start, i).join("");
     const first = token[0];
     if (first === "+" || first === "-") {
@@ -172,7 +217,8 @@ function parseWorkspace(body: string): string | null {
   if (dash === -1) return "workspace range must be MIN-MAX";
   const minText = range.slice(0, dash);
   const maxText = range.slice(dash + 1);
-  if (!/^-?\d+$/.test(minText) || !/^-?\d+$/.test(maxText)) {
+  // Rust `i32::from_str` accepts an optional leading sign (`+` or `-`).
+  if (!/^[+-]?\d+$/.test(minText) || !/^[+-]?\d+$/.test(maxText)) {
     return "workspace range must be integers";
   }
   const min = Number(minText);
@@ -191,15 +237,24 @@ function parseComboArg(body: string, label: string): string | null {
 }
 
 /**
- * Validate one omegag action string against the grammar in `mapper.rs` and
- * `commands.rs`. Empty string is valid (unmapped). Known prefixes are checked
- * with omegag's constraints; bare values must be whitespace-separated key
- * combos (`parse_sequence`). Two omegag quirks are flagged as errors for
- * emitter safety: `tmux:`/`hypr:` with empty argv spawns the bare binary, so
- * it is reported as not ok even though omegag accepts it.
+ * Validate one omegag action string against the resolution order in
+ * `mapper.rs::ButtonMap::resolve` and the grammar in `resolve_grammar` /
+ * `commands.rs`. Empty string is valid (unmapped). Built-in tmux action names
+ * are recognized before the explicit prefixes; Claude Code bindings and
+ * user-defined launchers are config/runtime-dependent and therefore not
+ * checked here (`launcher:<name>` is accepted as long as the name is not
+ * empty). Bare values fall through to whitespace-separated key combos
+ * (`parse_sequence`). Two deltas are deliberate for emitter safety:
+ * `tmux:`/`hypr:` with empty argv reject instead of spawning the bare binary,
+ * and `profile:` accepts only 1..5 (omegag's grammar parses any u8 and warns
+ * at runtime for unavailable profiles). Leading `+` signs on numeric grammar
+ * fields are accepted exactly like Rust's integer parsers; `launcher:` names
+ * other than built-in `godspeed` are config-dependent and not statically
+ * rejected here.
  */
 export function validateOmegaGAction(value: string): OmegaGActionValidation {
   if (value === "") return { ok: true, kind: "empty" };
+  if (isBuiltinTmuxAction(value)) return { ok: true, kind: "tmux-action" };
 
   if (value.startsWith("macro:")) {
     const error = parseMacro(value.slice(6));
@@ -231,7 +286,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     return error === null ? { ok: true, kind: "repeat" } : fail("repeat", error);
   }
   if (value.startsWith("seq:")) {
-    const tokens = value.slice(4).split(/\s+/).filter((t) => t !== "");
+    const tokens = splitOmegaGWhitespace(value.slice(4));
     if (tokens.length < 2) return fail("seq", "seq: requires at least two chords");
     for (const token of tokens) {
       if (parseOmegaGCombo(token) === null) return fail("seq", `invalid seq chord "${token}"`);
@@ -285,15 +340,16 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     const parts = value.slice(7).split(",");
     if (parts.length !== 3) return fail("rumble", "rumble: requires exactly left,right,ms");
     const [left, right, ms] = parts as [string, string, string];
-    if (!/^\d+$/.test(left) || Number(left) > 255) return fail("rumble", "rumble: left must be 0..255");
-    if (!/^\d+$/.test(right) || Number(right) > 255) return fail("rumble", "rumble: right must be 0..255");
-    if (!/^\d+$/.test(ms) || Number(ms) > 4_294_967_295) return fail("rumble", "rumble: ms must be a u32");
+    // Rust `u8`/`u32::from_str` accept a leading `+` sign but no whitespace.
+    if (!/^\+?\d+$/.test(left) || Number(left) > 255) return fail("rumble", "rumble: left must be 0..255");
+    if (!/^\+?\d+$/.test(right) || Number(right) > 255) return fail("rumble", "rumble: right must be 0..255");
+    if (!/^\+?\d+$/.test(ms) || Number(ms) > 4_294_967_295) return fail("rumble", "rumble: ms must be a u32");
     return { ok: true, kind: "rumble" };
   }
   if (value.startsWith("profile:")) {
     const target = value.slice(8);
     if (target === "next" || target === "prev") return { ok: true, kind: "profile" };
-    if (!/^\d+$/.test(target)) return fail("profile", `invalid profile target "${target}"`);
+    if (!/^\+?\d+$/.test(target)) return fail("profile", `invalid profile target "${target}"`);
     const n = Number(target);
     if (n < 1 || n > 5) return fail("profile", "profile number must be 1..5");
     return { ok: true, kind: "profile" };
@@ -304,7 +360,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     return value.length > 9 ? { ok: true, kind: "launcher" } : fail("launcher", "launcher: requires a name");
   }
 
-  const tokens = value.split(/\s+/).filter((t) => t !== "");
+  const tokens = splitOmegaGWhitespace(value);
   if (tokens.length === 0) return fail("keys", "empty key sequence");
   for (const token of tokens) {
     if (parseOmegaGCombo(token) === null) return fail("keys", `invalid key combo "${token}"`);
