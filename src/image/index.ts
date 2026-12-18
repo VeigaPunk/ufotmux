@@ -10,4 +10,5 @@ export type {
   SidecarExpected,
   SidecarVerifyResult,
   VerifyGeneratedImageInput,
+  VerifySidecarInput,
 } from "./verify.ts";
