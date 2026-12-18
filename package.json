@@ -7,7 +7,10 @@
   "scripts": {
     "test": "bun test",
     "cli": "bun bin/bettermux.ts",
-    "verify": "bun scripts/verify-all.ts"
+    "verify": "bun scripts/verify-all.ts",
+    "showcase:reproduce": "bash scripts/reproduce-showcase.sh",
+    "showcase:verify": "bun scripts/verify-evidence.ts",
+    "showcase:check": "bun test tests/evidence.test.ts && bun scripts/verify-evidence.ts"
   },
   "engines": {
     "node": ">=24"

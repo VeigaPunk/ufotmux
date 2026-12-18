@@ -51,6 +51,9 @@ function check(name: string, ok: boolean, detail: string): void {
 }
 
 const OUT = resolve(REPO_ROOT, "out");
+// Linked worktrees can make <repo>/out/verify-tmp/... exceed tmux's 90-byte
+// TMUX_TMPDIR limit; allow an explicit shorter (gitignored) temp root.
+const VERIFY_TMP = resolve(process.env.BETTERMUX_VERIFY_TMPDIR ?? join(OUT, "verify-tmp"));
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
 
@@ -164,7 +167,7 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
-  const tempDir = join(OUT, "verify-tmp", `probe-${version}`);
+  const tempDir = join(VERIFY_TMP, `p${version.replace(".", "")}`);
   const { raw, cleaned } = await probeTmux(bin, { tempDir });
   const dictionary = await parseDictionary(raw);
   const caps = deriveCapabilities(raw, dictionary);
@@ -191,10 +194,10 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
   });
-  const tmpdir = join(OUT, "verify-tmp", `apply-${version}`);
+  const tmpdir = join(VERIFY_TMP, `a${version.replace(".", "")}`);
   rmSync(tmpdir, { recursive: true, force: true });
   mkdirSync(tmpdir, { recursive: true });
-  const socket = `bmverify-${version.replace(".", "")}-${process.pid}`;
+  const socket = `bv${version.replace(".", "")}-${process.pid}`;
   const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   check(

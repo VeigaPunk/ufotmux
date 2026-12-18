@@ -4,6 +4,14 @@
 source, host tmux 3.8, rosebutton, rosebuttonxxt, rosebutton-agent, omegag, opdomp).
 Per-lane notes live in `docs/recon/NN-*.md`.
 
+Evidence grades: **MEASURED** (command + observed output), **SOURCE** (path:line / recon
+note), **INFERENCE** (marked). The per-claim ledger, artifact hashes, verification gates, and
+honest limits are in `docs/EVIDENCE.md`. Current snapshot corrections (2026-12-18 19:00 -03):
+rosebutton is now clean at `f1ff264` with 0 zero-byte files (the anomaly in §B was resolved
+at 18:00); a Sony DualSense `054c:0ce6` (`/dev/hidraw12`, `/dev/input/js0`/`js1`) attached at
+18:55 — showcase spatial verification remains fixture-only (no live capture/action test); no
+paid image generation was executed (AMR 402 policy); uploads are dry-run only (0 live).
+
 ## A. tmux 3.4 vs 3.7 (vs 3.8) capability delta
 
 - **Cursor query reporting is the 3.7-only delta** (introduced in tmux 3.6; absent in 3.4):
@@ -40,9 +48,11 @@ Per-lane notes live in `docs/recon/NN-*.md`.
 - `bridge/tmux.mjs` works across 3.4/3.7/3.8 with `new-session -d` probes; `start-server` leaves a
   stale socket; `kill-server` leaves the socket file on all three versions (explicit unlink needed);
   tmux only honours `TMUX_TMPDIR` (not `TMPDIR`); socket path ≤107 bytes.
-- **Repo anomaly**: rosebutton working tree has 54 zeroed files (`src/core/schema.ts`,
-  `src/capture/hid/spatial.ts`, `bridge/server.mjs`, etc.) and a 0-byte `refs/heads/main`.
-  Do NOT restore/edit; missing content is available via `git -C rosebutton show :<path>`.
+- **Repo anomaly (historical, `STALE` as of 18:00)**: at recon time rosebutton had 54 zeroed
+  files (`src/core/schema.ts`, `src/capture/hid/spatial.ts`, `bridge/server.mjs`, etc.) and a
+  0-byte `refs/heads/main`; missing content was available via `git -C rosebutton show :<path>`.
+  Current state (`MEASURED` 2026-12-18 19:0x): rosebutton clean at `f1ff264`, 0 zero-byte
+  files, `schema.ts` 16,712 B, `spatial.ts` 17,134 B, `server.mjs` 26,089 B.
   Direct import of `src/capture/hid/dualsense.ts` works (type-only import of schema).
 - rosebutton-agent `rb_keys` is 3.8-only; `src/keys/compat.ts` is a reusable pure compat layer
   (decodeKeyToken/canonicalizeKey/parseListKeysCompat). Fixture prefix2 defaults to `C-b` unless
@@ -71,9 +81,12 @@ Per-lane notes live in `docs/recon/NN-*.md`.
 - Spatial geometry (rosebutton-agent `src/spatial/geometry.ts` + `src/pad/measure.ts`): pure TS;
   `SpatialSnapshot` fields, 8-way compass, deadzone 0.2, 3×3 touch cells (1920×1080, `floor(raw*3/W)`),
   pitch/roll from accel with back-hemisphere rules, tilt words. 40 fixtures (~250KB) are ready
-  regression corpus. No hardware attached; live paths fixture-only.
+  regression corpus. No hardware was attached at recon time; as of 18:55 a Sony DualSense
+  (`054c:0ce6`, `/dev/hidraw12`, `/dev/input/js0`/`js1`) is attached, but showcase spatial
+  verification remains fixture-only (no live capture/action test was executed).
 - `bridge/evdev.mjs` (intact) gives read-only evdev observations for live DualSense; no server
-  needed; `rosebutton-bridge` service inactive and worktree `server.mjs` is 0 bytes.
+  needed; `rosebutton-bridge` service is inactive. `server.mjs` is 26,089 B (the 0-byte
+  worktree state recorded at recon time is `STALE`).
 
 ## E. omegag compatibility
 
@@ -101,26 +114,36 @@ Per-lane notes live in `docs/recon/NN-*.md`.
 
 ## F. Image generation capability
 
-- `opdomp_image`: 10 entitled image models; `gpt-image-2.6-flare` default 1:1/1K/low/PNG, catalog
-  price text `$0.025–$0.053/image` (prior measured cost ≈ $0.0087/image in docs). `dryRun:true` is
-  free/read; any non-dryRun is paid write (`generationApproval`). `out` must be workspace-relative
-  (cwd = `/home/vgpnk/Projects/ufotmux`); no-overwrite; sidecar `<out>.generation.json` with
-  sha256/bytes/width/height/model/provider_task_id/synthetic:true.
-- Prior measured solid-colour outputs: red centre `#f80202`/`#f90201`, blue centre `#0002fd`,
-  max per-channel delta ≤21; tolerance 32 safe. 1024×1024 PNG ~0.8 MB with C2PA `caBX` ancillary
-  chunk (decoder must allow ancillary chunks).
+- `opdomp_image`: 10 entitled image models (`SOURCE` recon/16; live catalog not re-queried);
+  `gpt-image-2.6-flare` default 1:1/1K/low/PNG, catalog price text `$0.025–$0.053/image`, docs
+  also cite `$0.008704–$0.046144` (`SOURCE`; actual billing cost was never measured — no receipt,
+  results cost totals are 0 — so cost is `INFERENCE`, not measured). `dryRun:true` is free/read;
+  any non-dryRun is paid write (`generationApproval`). No paid generation was executed in the
+  showcase (AMR 402 `insufficient_balance` constraint; no raw 402 log was measured on disk).
+  `out` must be workspace-relative (cwd = `/home/vgpnk/Projects/ufotmux`); no-overwrite; sidecar
+  `<out>.generation.json` with sha256/bytes/width/height/model/provider_task_id/synthetic:true.
+- Prior generated artifacts in `rosebutton-agent/out` are gone (`SOURCE` historical): old red/blue
+  centres `#f80202`/`#0002fd` cannot be re-verified. Surviving real artifact (`MEASURED`
+  2026-12-18): `/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png`
+  828,365 B, sha256 `af7b30646793e1fd8c3b28a594e2b6480f7a82127dc6793b5f6be1d90e1ba8d1`,
+  1024×1024, center `[246,2,3,255]` (`#f60203`), max channel delta 21, coverage 1.0, caBX chunk
+  present; `verify-image-red.json` 38/38 checks ok. Tolerance 32 is safe; `caBX` is ancillary.
 - Verify with rosebuttonxxt `tools/png.mjs` + sidecar/hash checks; free path = dryRun + schema.
 
 ## G. Recursive self-improvement capability
 
 - rosebutton-agent `autoresearch`: `make-repo.sh <dir> <decode|colour>` +
   `bun autoresearch/drive.ts <dir> --model @m_flash --iterations 2 --max-seconds 600`; guarded
-  bwrap sandbox; `METRIC <name>=<value>`. Historical improvements: colour 112.96→25.16 µs,
-  decode 2.61→1.84 µs/report. `bun test autoresearch` = 57 pass.
+  bwrap sandbox; `METRIC <name>=<value>`. Historical improvements (`SOURCE`; original scratch
+  artifacts cleaned): colour 112.96→25.16 µs, decode 2.61→1.84 µs/report; `bun test autoresearch`
+  = 57 pass. Current reproducible showcase run (`MEASURED` 2026-12-18): `colour-20261218-2`,
+  baseline 49.5 → best 35.36 µs/colour (28.6%), `capped`, 171.3 s, commit `3f8f117e` touching
+  only `work/color/*`; verified by `verify-autoresearch.json` and `verify-all.json`.
 - Exit 0 ≠ clean: must assert summary fields (`outcome`, `ompExitCode=0`, `promptStatus=completed`,
   `guardFailedEver=false`, `auditFailedEver=false`, `outsideScope=[]`, `bestMetric < baselineMetric`)
-  plus git commits under `work/` only. `make-repo.sh` copies live sources (rosebutton schema.ts is
-  0 bytes now) — note/guard.
+  plus git commits under `work/` only. `make-repo.sh` copies live sources and checks only `-f`;
+  record source hashes (rosebutton is currently clean at `f1ff264`; the earlier zeroed `schema.ts`
+  pitfall is historical).
 
 ## H. Bootstrap architecture (chosen: pure-core batch CLI + capability facets)
 
@@ -147,6 +170,6 @@ Per-lane notes live in `docs/recon/NN-*.md`.
 - Probe isolation: unique `-L` socket under caller scratch `TMUX_TMPDIR`, `-f /dev/null`, short path
   (≤107 bytes), kill-server + unlink in `finally`. Never touch the user's default tmux server.
 - Workspace: image outputs only under repo `out/`; no `/tmp`; secrets never printed (bridge token).
-- rosebutton worktree is damaged (54 zeroed files); don't restore; `git show :path` is the fallback.
+- rosebutton is clean at `f1ff264` (the earlier 54-zeroed-files worktree anomaly is resolved).
 - Host: tmux 3.8 (`mouse on` default), user config prefix `C-Space`/`C-b`, `base-index 1`,
   `renumber-windows off`, `extended-keys on` `csi-u`.

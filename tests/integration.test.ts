@@ -26,7 +26,7 @@ import { emitOmegaGConfig } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import { evaluateAutoresearchEvidence } from "../src/autoresearch/index.ts";
 
-const TMP = resolve(REPO_ROOT, "out", "int-tmp");
+const TMP = resolve(REPO_ROOT, "out", "t");
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
 
@@ -128,7 +128,7 @@ describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
         expect(true).toBe(true);
         return;
       }
-      const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `probe-${version}`) });
+      const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `p${version.replace(".", "")}`) });
       expect(cleaned).toBe(true);
       const dictionary = await parseDictionary(raw);
       const caps = deriveCapabilities(raw, dictionary);
@@ -153,7 +153,7 @@ describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
         themeLines: themeLines.lines,
         optionLines: extraOptionLines(options.lines, themeLines.lines),
       });
-      const tmpdir = join(TMP, `apply-${version}`);
+      const tmpdir = join(TMP, `a${version.replace(".", "")}`);
       mkdirSync(tmpdir, { recursive: true });
       const socket = `bmint-${version.replace(".", "")}-${process.pid}`;
       const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
@@ -299,7 +299,7 @@ describe("CLI smoke tests", () => {
     expect(JSON.parse(themeRes.stdout).theme.base.hex6).toBe("#1e90ff");
 
     mkdirSync(TMP, { recursive: true });
-    const outRel = "out/int-tmp/bettermux-cli.conf";
+    const outRel = "out/t/bettermux-cli.conf";
     const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outRel, "--json"]);
     expect(bootRes.status).toBe(0);
     const conf = readFileSync(join(REPO_ROOT, outRel), "utf8");
