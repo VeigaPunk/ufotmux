@@ -13,6 +13,7 @@ import { runAutoresearchLoop, type AutoresearchKind, type RunAutoresearchResult 
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   parseAutoresearchSummary,
   type AutoresearchCommit,
@@ -30,6 +31,7 @@ interface CliOptions {
   summary?: string;
   commitsFrom?: string;
   direction?: "lower" | "higher";
+  requireCommits: boolean;
 }
 
 class UsageError extends Error {}
@@ -37,11 +39,12 @@ class UsageError extends Error {}
 function usageText(): string {
   return [
     "usage: bun scripts/verify-autoresearch.ts --kind <decode|colour> --dir <scratch-dir> [--iterations 2] [--max-seconds 300] [--model @m_flash] [--json]",
-    "       bun scripts/verify-autoresearch.ts --summary <summary.json> [--commits-from <repoDir>] [--direction lower|higher] [--json]",
+    "       bun scripts/verify-autoresearch.ts --summary <summary.json> [--commits-from <repoDir>] [--direction lower|higher] [--require-commits] [--json]",
     "",
     `Live runs require an explicit --dir outside the bettermux checkout and /tmp.`,
     `Suggested default: ${DEFAULT_RUN_ROOT}/<kind>-<timestamp>`,
-    "Offline mode validates an existing summary.json (and git commits when --commits-from is given) without running the loop.",
+    "Offline mode validates an existing summary.json (and git commits + clean worktree when --commits-from is given) without running the loop.",
+    "Improved metrics require commit evidence; a summary alone cannot pass.",
   ].join("\n");
 }
 
@@ -63,6 +66,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     maxSeconds: 300,
     model: "@m_flash",
     json: false,
+    requireCommits: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -91,6 +95,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       const value = requiredValue(argv, ++index, "--direction");
       if (value !== "lower" && value !== "higher") throw new UsageError("--direction must be lower or higher");
       options.direction = value;
+    } else if (arg === "--require-commits") {
+      options.requireCommits = true;
     } else {
       throw new UsageError(`unknown argument: ${arg}`);
     }
@@ -167,11 +173,13 @@ async function runOffline(options: CliOptions, summaryInput: string): Promise<nu
   }
 
   let commits: AutoresearchCommit[] | undefined;
+  let worktreeDirty: string[] | undefined;
   if (options.commitsFrom !== undefined && options.commitsFrom !== "") {
     const repoDir = resolve(options.commitsFrom);
     try {
       const initial = initialCommitOf(repoDir);
       commits = await gitCommitsInRange(repoDir, initial, "HEAD");
+      worktreeDirty = await gitWorktreeStatus(repoDir);
     } catch (error) {
       console.error(`verify-autoresearch: git evidence failed: ${error instanceof Error ? error.message : String(error)}`);
       return 2;
@@ -180,7 +188,13 @@ async function runOffline(options: CliOptions, summaryInput: string): Promise<nu
 
   const direction =
     options.direction ?? (summary.direction === "higher" ? "higher" : "lower");
-  const verdict = evaluateAutoresearchEvidence({ summary, commits, direction });
+  const verdict = evaluateAutoresearchEvidence({
+    summary,
+    commits,
+    worktreeDirty,
+    direction,
+    requireCommits: options.requireCommits,
+  });
 
   if (options.json) {
     console.log(JSON.stringify({ ...verdict, summaryPath }, null, 2));

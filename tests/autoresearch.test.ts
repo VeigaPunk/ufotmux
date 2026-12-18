@@ -6,6 +6,7 @@ import type { AutoresearchSummary, AutoresearchVerdict } from "../src/contracts.
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   parseAutoresearchSummary,
 } from "../src/autoresearch/verify.ts";
@@ -100,8 +101,39 @@ describe("evaluateAutoresearchEvidence", () => {
   test("accepts settled outcome as well as capped", () => {
     const verdict = evaluateAutoresearchEvidence({
       summary: cleanSummary({ outcome: "settled" }),
+      commits: [{ hash: "d".repeat(40), paths: ["work/color/index.js"] }],
     });
     expect(verdict.ok).toBe(true);
+  });
+
+  test("rejects an improved metric with no commit evidence", () => {
+    const verdict = evaluateAutoresearchEvidence({ summary: cleanSummary() });
+    expect(verdict.improved).toBe(true);
+    expect(verdict.ok).toBe(false);
+    expect(checkOf(verdict, "commits")?.ok).toBe(false);
+    expect(checkOf(verdict, "commits")?.detail).toContain("metric improved");
+    expect(checkOf(verdict, "commitScope")?.ok).toBe(false);
+  });
+
+  test("checks worktreeClean only when worktree status is provided", () => {
+    const commits = [{ hash: "e".repeat(40), paths: ["work/color/index.js"] }];
+    const clean = evaluateAutoresearchEvidence({ summary: cleanSummary(), commits, worktreeDirty: [] });
+    expect(clean.ok).toBe(true);
+    expect(checkOf(clean, "worktreeClean")?.ok).toBe(true);
+
+    const omitted = evaluateAutoresearchEvidence({ summary: cleanSummary(), commits });
+    expect(omitted.ok).toBe(true);
+    expect(checkOf(omitted, "worktreeClean")).toBeUndefined();
+
+    const dirty = evaluateAutoresearchEvidence({
+      summary: cleanSummary(),
+      commits,
+      worktreeDirty: ["work/color/index.js", "work/untracked.txt"],
+    });
+    expect(dirty.ok).toBe(false);
+    expect(checkOf(dirty, "worktreeClean")?.ok).toBe(false);
+    expect(checkOf(dirty, "worktreeClean")?.detail).toContain("work/color/index.js");
+    expect(checkOf(dirty, "worktreeClean")?.detail).toContain("work/untracked.txt");
   });
 
   test("fails when guardFailedEver is true", () => {
@@ -231,6 +263,11 @@ describe("evaluateAutoresearchEvidence", () => {
     expect(empty.ok).toBe(false);
     expect(checkOf(empty, "commits")?.ok).toBe(false);
 
+    const omitted = evaluateAutoresearchEvidence({ summary: cleanSummary() });
+    expect(omitted.ok).toBe(false);
+    expect(checkOf(omitted, "commits")?.ok).toBe(false);
+    expect(checkOf(omitted, "commitScope")?.ok).toBe(false);
+
     const required = evaluateAutoresearchEvidence({ summary: cleanSummary(), requireCommits: true });
     expect(required.ok).toBe(false);
     expect(checkOf(required, "commits")?.ok).toBe(false);
@@ -273,6 +310,63 @@ describe("gitCommitsInRange", () => {
     expect(emptyRange).toEqual([]);
 
     await expect(gitCommitsInRange(repoDir, "no-such-ref")).rejects.toThrow(/git log failed/);
+  });
+
+  test("reports first-parent paths for merge commits and fails commitScope on an evil merge", async () => {
+    const repoDir = makeTempDir(WORKTREE_OUT_TMP, "git-evil-merge");
+    initGitRepo(repoDir);
+    const first = commitFiles(
+      repoDir,
+      { "work/color/index.js": "base\n", "bench/guard.ts": "guard\n" },
+      "baseline",
+    );
+    git(repoDir, ["checkout", "-q", "-b", "side"]);
+    commitFiles(repoDir, { "work/color/index.js": "side\n" }, "side change");
+    git(repoDir, ["checkout", "-q", "main"]);
+    commitFiles(repoDir, { "work/color/index.js": "main\n" }, "main change");
+
+    const merge = spawnSync("git", ["-C", repoDir, "merge", "--no-ff", "--no-commit", "side"], {
+      encoding: "utf8",
+    });
+    expect(merge.status).not.toBe(0);
+    writeFileSync(join(repoDir, "work/color/index.js"), "resolved\n");
+    writeFileSync(join(repoDir, "bench/guard.ts"), "tampered\n");
+    git(repoDir, ["add", "-A"]);
+    git(repoDir, ["commit", "-q", "-m", "resolve conflict with frozen edit"]);
+    const mergeHash = git(repoDir, ["rev-parse", "HEAD"]);
+
+    const commits = await gitCommitsInRange(repoDir, first);
+    const mergeCommit = commits.find((entry) => entry.hash === mergeHash);
+    expect(mergeCommit).toBeDefined();
+    expect(mergeCommit?.paths).toContain("work/color/index.js");
+    expect(mergeCommit?.paths).toContain("bench/guard.ts");
+
+    const verdict = evaluateAutoresearchEvidence({ summary: cleanSummary(), commits });
+    expect(verdict.ok).toBe(false);
+    expect(checkOf(verdict, "commitScope")?.ok).toBe(false);
+    expect(checkOf(verdict, "commitScope")?.detail).toContain("bench/guard.ts");
+  });
+});
+
+describe("gitWorktreeStatus", () => {
+  test("reports modified, untracked and renamed paths from NUL porcelain output", async () => {
+    const repoDir = makeTempDir(WORKTREE_OUT_TMP, "git-status");
+    initGitRepo(repoDir);
+    commitFiles(repoDir, { "work/mod.txt": "a\n", "work/old name.txt": "b\n" }, "baseline");
+    expect(await gitWorktreeStatus(repoDir)).toEqual([]);
+
+    writeFileSync(join(repoDir, "work/mod.txt"), "changed\n");
+    writeFileSync(join(repoDir, "work/untracked name.txt"), "new\n");
+    git(repoDir, ["mv", "work/old name.txt", "work/new name.txt"]);
+
+    const dirty = await gitWorktreeStatus(repoDir);
+    expect(dirty).toContain("work/mod.txt");
+    expect(dirty).toContain("work/untracked name.txt");
+    expect(dirty).toContain("work/old name.txt");
+    expect(dirty).toContain("work/new name.txt");
+    expect(dirty).toHaveLength(4);
+
+    await expect(gitWorktreeStatus(join(repoDir, "missing"))).rejects.toThrow(/git status failed/);
   });
 });
 
@@ -404,7 +498,7 @@ describe("runAutoresearchLoop", () => {
       (targetRepo) => {
         tmpExistedAtSpawn = existsSync(`${targetRepo}.tmp`);
         initGitRepo(targetRepo);
-        commitFiles(targetRepo, { "work/color/index.js": "v1\n" }, "baseline");
+        commitFiles(targetRepo, { ".gitignore": "autoresearch-out/\n", "work/color/index.js": "v1\n" }, "baseline");
         commitFiles(targetRepo, { "work/color/index.js": "v2\n" }, "optimize");
       },
       (targetRepo) => join(targetRepo, "autoresearch-out"),
@@ -466,7 +560,7 @@ describe("runAutoresearchLoop", () => {
       calls,
       (targetRepo) => {
         initGitRepo(targetRepo);
-        commitFiles(targetRepo, { "work/decode/dualsense.ts": "v1\n" }, "baseline");
+        commitFiles(targetRepo, { ".gitignore": "autoresearch-out/\n", "work/decode/dualsense.ts": "v1\n" }, "baseline");
         commitFiles(targetRepo, { "work/decode/dualsense.ts": "v2\n" }, "optimize");
       },
       () => outDir,
@@ -511,7 +605,7 @@ describe("runAutoresearchLoop", () => {
       calls,
       (targetRepo) => {
         initGitRepo(targetRepo);
-        commitFiles(targetRepo, { "work/color/index.js": "v1\n" }, "baseline");
+        commitFiles(targetRepo, { ".gitignore": "autoresearch-out/\n", "work/color/index.js": "v1\n" }, "baseline");
         commitFiles(targetRepo, { "bench/guard.ts": "tampered\n" }, "tamper");
       },
       (targetRepo) => join(targetRepo, "autoresearch-out"),
@@ -528,6 +622,38 @@ describe("runAutoresearchLoop", () => {
     expect(result.exitCode).toBe(1);
     expect(result.verdict?.ok).toBe(false);
     expect(result.verdict?.checks.find((entry) => entry.name === "commitScope")?.ok).toBe(false);
+  });
+
+  test("fails verdict when the worktree has untracked files after commits", async () => {
+    const root = makeTempDir(LANE_SCRATCH_TMP, "loop-dirty");
+    const agentDir = fakeAgentDir(root);
+    const repoDir = join(root, "repo-dirty");
+    const calls: SpawnCall[] = [];
+
+    const spawnImpl = makeFakeSpawn(
+      calls,
+      (targetRepo) => {
+        initGitRepo(targetRepo);
+        commitFiles(targetRepo, { ".gitignore": "autoresearch-out/\n", "work/color/index.js": "v1\n" }, "baseline");
+        commitFiles(targetRepo, { "work/color/index.js": "v2\n" }, "optimize");
+        writeFileSync(join(targetRepo, "work/untracked.txt"), "left behind\n");
+      },
+      (targetRepo) => join(targetRepo, "autoresearch-out"),
+    );
+
+    const result = await runAutoresearchLoop({
+      kind: "colour",
+      repoDir,
+      rosebuttonAgentDir: agentDir,
+      spawnImpl,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.exitCode).toBe(1);
+    expect(result.verdict?.ok).toBe(false);
+    const worktreeCheck = result.verdict?.checks.find((entry) => entry.name === "worktreeClean");
+    expect(worktreeCheck?.ok).toBe(false);
+    expect(worktreeCheck?.detail).toContain("work/untracked.txt");
   });
 });
 
@@ -547,16 +673,38 @@ describe("verify-autoresearch CLI", () => {
     const summaryPath = join(root, "summary.json");
     writeFileSync(summaryPath, JSON.stringify(cleanSummary({ direction: "lower" })));
 
+    const summaryOnly = spawnSync(
+      process.execPath,
+      [CLI_SCRIPT, "--summary", summaryPath, "--json"],
+      { encoding: "utf8" },
+    );
+    expect(summaryOnly.status).toBe(1);
+    const summaryOnlyVerdict = JSON.parse(String(summaryOnly.stdout)) as {
+      ok: boolean;
+      improved: boolean;
+      checks: { name: string; ok: boolean }[];
+    };
+    expect(summaryOnlyVerdict.ok).toBe(false);
+    expect(summaryOnlyVerdict.improved).toBe(true);
+    expect(summaryOnlyVerdict.checks.find((entry) => entry.name === "commits")?.ok).toBe(false);
+    expect(summaryOnlyVerdict.checks.find((entry) => entry.name === "commitScope")?.ok).toBe(false);
+
     const ok = spawnSync(
       process.execPath,
       [CLI_SCRIPT, "--summary", summaryPath, "--commits-from", repoDir, "--json"],
       { encoding: "utf8" },
     );
     expect(ok.status).toBe(0);
-    const parsed = JSON.parse(String(ok.stdout)) as { ok: boolean; improved: boolean; summaryPath: string };
+    const parsed = JSON.parse(String(ok.stdout)) as {
+      ok: boolean;
+      improved: boolean;
+      summaryPath: string;
+      checks: { name: string; ok: boolean }[];
+    };
     expect(parsed.ok).toBe(true);
     expect(parsed.improved).toBe(true);
     expect(parsed.summaryPath).toBe(summaryPath);
+    expect(parsed.checks.find((entry) => entry.name === "worktreeClean")?.ok).toBe(true);
 
     const badRepo = join(root, "bad-repo");
     initGitRepo(badRepo);
@@ -571,5 +719,51 @@ describe("verify-autoresearch CLI", () => {
     const badVerdict = JSON.parse(String(bad.stdout)) as { ok: boolean; checks: { name: string; ok: boolean }[] };
     expect(badVerdict.ok).toBe(false);
     expect(badVerdict.checks.find((entry) => entry.name === "commitScope")?.ok).toBe(false);
+  });
+
+  test("offline mode fails when the worktree has modified or untracked files", () => {
+    const root = makeTempDir(WORKTREE_OUT_TMP, "cli-dirty");
+    const summaryPath = join(root, "summary.json");
+    writeFileSync(summaryPath, JSON.stringify(cleanSummary({ direction: "lower" })));
+
+    const modifiedRepo = join(root, "modified-repo");
+    initGitRepo(modifiedRepo);
+    commitFiles(modifiedRepo, { "work/color/index.js": "v1\n" }, "baseline");
+    commitFiles(modifiedRepo, { "work/color/index.js": "v2\n" }, "optimize");
+    writeFileSync(join(modifiedRepo, "work/color/index.js"), "uncommitted\n");
+    const modified = spawnSync(
+      process.execPath,
+      [CLI_SCRIPT, "--summary", summaryPath, "--commits-from", modifiedRepo, "--json"],
+      { encoding: "utf8" },
+    );
+    expect(modified.status).toBe(1);
+    const modifiedVerdict = JSON.parse(String(modified.stdout)) as {
+      ok: boolean;
+      checks: { name: string; ok: boolean; detail: string }[];
+    };
+    expect(modifiedVerdict.ok).toBe(false);
+    const modifiedCheck = modifiedVerdict.checks.find((entry) => entry.name === "worktreeClean");
+    expect(modifiedCheck?.ok).toBe(false);
+    expect(modifiedCheck?.detail).toContain("work/color/index.js");
+
+    const untrackedRepo = join(root, "untracked-repo");
+    initGitRepo(untrackedRepo);
+    commitFiles(untrackedRepo, { "work/color/index.js": "v1\n" }, "baseline");
+    commitFiles(untrackedRepo, { "work/color/index.js": "v2\n" }, "optimize");
+    writeFileSync(join(untrackedRepo, "work/untracked.txt"), "left behind\n");
+    const untracked = spawnSync(
+      process.execPath,
+      [CLI_SCRIPT, "--summary", summaryPath, "--commits-from", untrackedRepo, "--json"],
+      { encoding: "utf8" },
+    );
+    expect(untracked.status).toBe(1);
+    const untrackedVerdict = JSON.parse(String(untracked.stdout)) as {
+      ok: boolean;
+      checks: { name: string; ok: boolean; detail: string }[];
+    };
+    expect(untrackedVerdict.ok).toBe(false);
+    const untrackedCheck = untrackedVerdict.checks.find((entry) => entry.name === "worktreeClean");
+    expect(untrackedCheck?.ok).toBe(false);
+    expect(untrackedCheck?.detail).toContain("work/untracked.txt");
   });
 });

@@ -27,6 +27,7 @@ import {
   parseAutoresearchSummary,
   runAutoresearchLoop,
 } from "./autoresearch/index.ts";
+import { gitWorktreeStatus } from "./autoresearch/verify.ts";
 
 export interface CliIO {
   stdout: (text: string) => void;
@@ -288,17 +289,27 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     ["summary", "commits-from", "from", "direction", "kind", "dir", "iterations", "max-seconds", "model", "out", "rosebutton-agent"],
     ["json", "require-commits"],
   );
-  const direction = parsed.flags.direction === "higher" ? "higher" : "lower";
+  let explicitDirection: "lower" | "higher" | undefined;
+  if (parsed.flags.direction !== undefined) {
+    if (parsed.flags.direction !== "lower" && parsed.flags.direction !== "higher") {
+      throw new UsageError("--direction must be lower or higher");
+    }
+    explicitDirection = parsed.flags.direction;
+  }
   const summaryPath = parsed.flags.summary;
   if (summaryPath !== undefined) {
     const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
+    const direction =
+      explicitDirection ?? (summary.direction === "higher" ? "higher" : "lower");
     const commitsFrom = parsed.flags["commits-from"];
     const commits = commitsFrom !== undefined
       ? await gitCommitsInRange(commitsFrom, parsed.flags.from ?? initialCommitOf(commitsFrom))
       : undefined;
+    const worktreeDirty = commitsFrom !== undefined ? await gitWorktreeStatus(commitsFrom) : undefined;
     const verdict = evaluateAutoresearchEvidence({
       summary,
       commits,
+      worktreeDirty,
       direction,
       requireCommits: parsed.booleans.has("require-commits") || commits !== undefined,
     });
@@ -347,7 +358,7 @@ Commands:
   spatial  --fixture <hex-file> [--session S] [--window W] [--window-ms N] [--copy-mode] [--json]
   omegag   <colour> | --image PNG [--prefix C-Space] [--out FILE] [--json]
   verify-image --png FILE [--sidecar FILE] --color rrggbb [--tolerance 32] [--json]
-  verify-autoresearch --summary FILE [--commits-from DIR] [--json] |
+  verify-autoresearch --summary FILE [--commits-from DIR] [--direction lower|higher] [--require-commits] [--json] |
             --kind colour|decode --dir DIR --iterations N --max-seconds N --model @m_flash [--json]`;
 
 export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<number> {

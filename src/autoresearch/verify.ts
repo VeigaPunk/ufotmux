@@ -19,6 +19,7 @@ export interface EvaluateAutoresearchInput {
   commits?: AutoresearchCommit[];
   direction?: "lower" | "higher";
   requireCommits?: boolean;
+  worktreeDirty?: string[];
 }
 
 /** One individual evidence check in an {@link AutoresearchVerdict}. */
@@ -147,11 +148,18 @@ export function evaluateAutoresearchEvidence(input: EvaluateAutoresearchInput): 
     `bestMetric=${describe(best)} must be strictly ${direction === "lower" ? "less" : "greater"} than baselineMetric=${describe(baseline)} (${direction} is better)`,
   );
 
-  const shouldCheckCommits = input.commits !== undefined || input.requireCommits === true;
+  const shouldCheckCommits =
+    input.commits !== undefined || input.requireCommits === true || improved;
   if (shouldCheckCommits) {
     const commits = input.commits;
     if (commits === undefined) {
-      add("commits", false, "commit evidence is required but none was provided");
+      add(
+        "commits",
+        false,
+        improved
+          ? "commit evidence is required when the metric improved, but none was provided"
+          : "commit evidence is required but none was provided",
+      );
       add("commitScope", false, "no commit paths provided to check against work/");
     } else {
       const presentOk = !improved || commits.length > 0;
@@ -181,6 +189,17 @@ export function evaluateAutoresearchEvidence(input: EvaluateAutoresearchInput): 
           : `paths outside work/: ${badPaths.join(", ")}`,
       );
     }
+  }
+
+  if (input.worktreeDirty !== undefined) {
+    const dirty = input.worktreeDirty;
+    add(
+      "worktreeClean",
+      dirty.length === 0,
+      dirty.length === 0
+        ? "working tree is clean"
+        : `working tree has ${dirty.length} dirty path(s): ${dirty.join(", ")}`,
+    );
   }
 
   return { ok: checks.every((entry) => entry.ok), improved, checks };
@@ -232,8 +251,10 @@ export function initialCommitOf(repoDir: string): string {
 
 /**
  * List commits in `fromRef..toRef` (default `HEAD`) with the paths each commit
- * changed, using `git log --format=%H --name-only --no-renames`. Read-only; no
- * shell is invoked. Throws on git failure.
+ * changed, using `git log --format=%H --name-only --no-renames
+ * --diff-merges=first-parent` so merge commits report conflict resolution
+ * paths against their first parent. Read-only; no shell is invoked. Throws on
+ * git failure.
  */
 export async function gitCommitsInRange(
   repoDir: string,
@@ -245,7 +266,17 @@ export async function gitCommitsInRange(
   const range = `${fromRef}..${toRef}`;
   const result = spawnSync(
     "git",
-    ["-C", repoDir, "log", "--format=%H", "--name-only", "--no-renames", range, "--"],
+    [
+      "-C",
+      repoDir,
+      "log",
+      "--format=%H",
+      "--name-only",
+      "--no-renames",
+      "--diff-merges=first-parent",
+      range,
+      "--",
+    ],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   if (result.error) {
@@ -270,4 +301,44 @@ export async function gitCommitsInRange(
     }
   }
   return commits;
+}
+
+/**
+ * List dirty paths in `repoDir`, using
+ * `git status --porcelain=v1 -z --untracked-files=all`. Handles modified,
+ * staged, untracked, renamed and copied entries; rename/copy entries record
+ * both the new and original paths. Read-only; throws on git failure.
+ */
+export async function gitWorktreeStatus(repoDir: string): Promise<string[]> {
+  const result = spawnSync(
+    "git",
+    ["-C", repoDir, "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (result.error) {
+    throw new Error(`git status failed in ${repoDir}: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = String(result.stderr ?? "").trim() || `exit ${String(result.status)}`;
+    throw new Error(`git status failed in ${repoDir}: ${detail}`);
+  }
+
+  const tokens = String(result.stdout ?? "").split("\0");
+  const paths: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const record = tokens[index]!;
+    if (record === "") continue;
+    if (record.length < 4 || record[2] !== " ") {
+      throw new Error(`git status returned an unexpected record in ${repoDir}: ${JSON.stringify(record)}`);
+    }
+    const status = record.slice(0, 2);
+    const path = record.slice(3);
+    if (path !== "") paths.push(path);
+    if (status.includes("R") || status.includes("C")) {
+      index += 1;
+      const original = tokens[index];
+      if (original !== undefined && original !== "") paths.push(original);
+    }
+  }
+  return paths;
 }

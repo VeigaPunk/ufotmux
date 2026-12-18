@@ -13,6 +13,7 @@ import { siblingDir } from "../paths.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   parseAutoresearchSummary,
   type AutoresearchCommit,
@@ -324,15 +325,17 @@ export async function runAutoresearchLoop(opts: RunAutoresearchOptions): Promise
     }
 
     let commits: AutoresearchCommit[] | undefined;
+    let worktreeDirty: string[] | undefined;
     let gitError: string | undefined;
     try {
       const initial = initialCommitOf(repoDir);
       commits = await gitCommitsInRange(repoDir, initial, "HEAD");
+      worktreeDirty = await gitWorktreeStatus(repoDir);
     } catch (error) {
       gitError = errorMessage(error);
     }
 
-    if (commits === undefined) {
+    if (commits === undefined || worktreeDirty === undefined) {
       const verdict: AutoresearchVerdict = {
         ok: false,
         improved: false,
@@ -350,7 +353,7 @@ export async function runAutoresearchLoop(opts: RunAutoresearchOptions): Promise
     }
 
     const direction = summary.direction === "higher" ? "higher" : "lower";
-    const verdict = evaluateAutoresearchEvidence({ summary, commits, direction });
+    const verdict = evaluateAutoresearchEvidence({ summary, commits, direction, worktreeDirty });
     const ok = driveResult.status === 0 && verdict.ok;
     return {
       ok,
