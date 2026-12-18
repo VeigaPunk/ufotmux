@@ -16,6 +16,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -53,7 +54,7 @@ export interface BridgeClock {
 export interface BridgeDictionaryError {
   section: string;
   message: string;
-  code: string | null;
+  code: string | number | null;
   signal: string | null;
   timedOut: boolean;
   stdout: string;
@@ -293,7 +294,7 @@ function isDictionaryError(value: unknown): value is BridgeDictionaryError {
     isRecord(value) &&
     typeof value.section === "string" &&
     typeof value.message === "string" &&
-    (value.code === null || typeof value.code === "string") &&
+    (value.code === null || typeof value.code === "string" || typeof value.code === "number") &&
     (value.signal === null || typeof value.signal === "string") &&
     typeof value.timedOut === "boolean" &&
     typeof value.stdout === "string" &&
@@ -505,6 +506,14 @@ async function cleanupBridge(state: CleanupState): Promise<BridgeCleanupResult> 
     }
   }
   const socketRemoved = socketOk && state.socketPaths.every((socketPath) => !existsSync(socketPath));
+  // Best-effort removal of the now-empty tmux-<uid> directory; leave non-empty dirs alone.
+  for (const dir of new Set(state.socketPaths.map((socketPath) => join(socketPath, "..")))) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      // Missing or non-empty (e.g. concurrent sockets) — harmless.
+    }
+  }
 
   let filesOk = true;
   for (const file of [state.tokenPath, state.confPath]) {
@@ -750,6 +759,8 @@ export async function runBridgeProbe(options: BridgeProbeOptions = {}): Promise<
     };
     delete bridgeEnv.TMUX;
     delete bridgeEnv.TMUX_PANE;
+    delete bridgeEnv.ROSEBUTTON_TOKEN;
+    delete bridgeEnv.ROSEBUTTON_TOKEN_FILE;
 
     const bridgeArgs = [
       "--port",

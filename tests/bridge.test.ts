@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   parseBridgeDictionary,
   runBridgeProbe,
 } from "../src/bridge/index.ts";
 import type { BridgeDictionaryResponse } from "../src/bridge/index.ts";
+import { runCli } from "../src/cli.ts";
 import { REPO_ROOT, siblingDir } from "../src/paths.ts";
 
 const BIN_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
@@ -49,7 +50,13 @@ function minimalResponse(): BridgeDictionaryResponse {
 }
 
 function leftoverScratchEntries(): string[] {
-  return readdirSync(tempRoot).filter((name) => /^(token-|bettermux-|bin-|home-)/.test(name));
+  const names = readdirSync(tempRoot).filter((name) => /^(token-|bettermux-|bin-|home-)/.test(name));
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const tmuxDir = join(tempRoot, `tmux-${uid}`);
+  if (existsSync(tmuxDir)) {
+    for (const name of readdirSync(tmuxDir)) names.push(`tmux-${uid}/${name}`);
+  }
+  return names;
 }
 
 const EXPECTED_CLEANUP = {
@@ -319,6 +326,39 @@ test.skipIf(!LIVE_37)(
     } finally {
       rmSync(shortDir, { recursive: true, force: true });
     }
+  },
+  30000,
+);
+
+test.skipIf(!LIVE_37)(
+  "CLI bridge command returns JSON, writes --out, and leaks no token",
+  async () => {
+    const outPath = join(tempRoot, "cli-bridge-summary.json");
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(
+      ["bridge", "--tmux-bin", BIN_37, "--tmpdir", tempRoot, "--out", outPath, "--json"],
+      {
+        stdout: (text) => stdout.push(text),
+        stderr: (text) => stderr.push(text),
+      },
+    );
+    expect(code).toBe(0);
+    expect(stderr).toEqual([]);
+    const payload = JSON.parse(stdout.join("\n"));
+    expect(payload.ok).toBe(true);
+    expect(payload.bridge_version).toBe("tmux 3.7");
+    expect(payload.prefix).toBe("prefix C-b");
+    expect(payload.listKeysLines).toBe(287);
+    expect(payload.bettermux_bindings).toBe(11);
+    expect(payload.errors).toEqual([]);
+    expect(payload.usedProbe).toBe(false);
+    expect(payload.cleanup.cleaned).toBe(true);
+    expect(JSON.parse(readFileSync(outPath, "utf8")).ok).toBe(true);
+    expect(stdout.join("\n")).not.toContain("ROSEBUTTON_TOKEN");
+    expect(stdout.join("\n")).not.toContain("Bearer ");
+    expect(leftoverScratchEntries()).toEqual([]);
+    rmSync(outPath, { force: true });
   },
   30000,
 );
