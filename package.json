@@ -9,7 +9,10 @@
     "cli": "bun bin/bettermux.ts",
     "verify": "bun scripts/verify-all.ts",
     "verify:wall": "bun scripts/verify-wall.ts",
-    "verify:theme": "bun scripts/verify-theme.ts"
+    "verify:theme": "bun scripts/verify-theme.ts",
+    "showcase:reproduce": "bash scripts/reproduce-showcase.sh",
+    "showcase:verify": "bun scripts/verify-evidence.ts",
+    "showcase:check": "bun test tests/evidence.test.ts && bun scripts/verify-evidence.ts"
   },
   "engines": {
     "node": ">=24"

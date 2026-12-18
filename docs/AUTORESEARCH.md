@@ -4,6 +4,12 @@
 `rosebutton-agent` autoresearch harness in a bounded run + fail-closed evidence
 check, because a zero exit code alone does **not** prove a clean improvement.
 
+Evidence grades: **MEASURED** (command + observed output), **SOURCE** (file/line), **INFERENCE**
+(marked). The per-claim ledger and honest limits are in `docs/EVIDENCE.md`; current measured
+corrections are noted inline below (fresh colour run 171.3 s; offline verdict failure exits 1;
+the loop creates missing parent directories; wrapper default 300 s vs drive default 600 s;
+rosebutton is clean at `f1ff264`).
+
 ## What the loop does
 
 1. `rosebutton-agent/autoresearch/make-repo.sh <repoDir> <decode|colour>` builds a
@@ -35,8 +41,8 @@ selector (`@m_flash` is remote AMR and consumes quota). Defaults resolve
 `RB_ROSEBUTTON_DIR` / `RB_XXT_DIR` from the sibling checkouts (override with env
 vars if needed); `TMPDIR`/`TMUX_TMPDIR` stay inside the run scratch directory.
 
-Live run, colour template (~30–120 s; default directory below is required
-explicitly with `--dir`):
+Live run, colour template (historically ~30–120 s; the 2026-12-18 measured colour run took
+171.3 s; the directory below must be passed explicitly with `--dir`):
 
 ```sh
 bun scripts/verify-autoresearch.ts \
@@ -54,8 +60,9 @@ bun scripts/verify-autoresearch.ts \
   --iterations 2 --max-seconds 300 --model @m_flash
 ```
 
-Add `--json` for machine-readable output. Exit status is `0` iff the evidence
-verdict is `ok`; usage or evidence-read errors exit `2`.
+Add `--json` for machine-readable output. Exit status is `0` iff the evidence verdict is `ok`;
+an offline verdict failure exits `1`; usage or evidence-read errors exit `2`. Live runs may
+propagate a non-zero child-process exit.
 
 Offline mode validates an existing summary and repository without running the
 loop or touching the model:
@@ -145,11 +152,11 @@ worktree dirtiness is read with
   OMP still commits a kept run that touched frozen files, and the driver only
   surfaces it in `outsideScope` / `guardFailedEver`. An off-limits path inside
   `work/` is still a violation.
-- **Source drift and zeroed rosebutton files.** `make-repo.sh` copies live
+- **Source drift (historical zeroed-file anomaly).** `make-repo.sh` copies live
   sources from `RB_ROSEBUTTON_DIR` / `RB_XXT_DIR` and only checks `-f` (existence).
-  The damaged rosebutton worktree currently has 54 zero-byte files including
-  `src/core/schema.ts`; its empty file is copied into the decode baseline commit
-  (currently harmless only because `dualsense.ts` imports `Json` as a type).
+  At recon time the rosebutton worktree had 54 zero-byte files including
+  `src/core/schema.ts` (empty file copied into the decode baseline commit); as of
+  2026-12-18 18:00 rosebutton is clean at `f1ff264` with 0 zero-byte files.
   Record source commit / file hashes and do not treat a live-worktree copy as a
   pinned provenance snapshot.
 - **bwrap is required.** Without bubblewrap/user namespaces, `make-repo.sh` and
@@ -157,12 +164,13 @@ worktree dirtiness is read with
 - **`--iterations 2` means baseline + 1 experiment.** `--iterations` counts the
   baseline run; `--iterations 1` records only the baseline and can never prove
   improvement.
-- **Budget and noise.** Historical live colour/decode runs take roughly 60–120 s
-  (sometimes 3+ min under load); the default `--max-seconds 300` leaves margin.
-  `wallSeconds >= max-seconds` is summarized as `timeout` (exit 2), even if a
-  cap was reached. Metric variance under host load can be 30%+, so a single
-  small improvement is weak evidence.
+- **Budget and noise.** Historical live colour/decode runs took roughly 60–120 s
+  (sometimes 3+ min under load); the 2026-12-18 measured colour run took 171.3 s.
+  The wrapper default is `--max-seconds 300` (drive default 600). `wallSeconds >= max-seconds`
+  is summarized as `timeout` (exit 2), even if a cap was reached. Metric variance under host
+  load can be 30%+, so a single small improvement is weak evidence.
 - **Scratch isolation.** `runAutoresearchLoop` rejects `/tmp` targets, the
-  bettermux checkout, and non-empty/missing-parent directories; `--dir` must be
-  explicit for live CLI runs. `@m_flash` is a remote model; `--no-extensions`
-  disables paid `opdomp_*` tools but model calls still consume quota/network.
+  bettermux checkout, and non-empty/file targets; it auto-creates missing parent directories
+  (`mkdirSync(..., {recursive:true})`). `--dir` must be explicit for live CLI runs. `@m_flash`
+  is a remote model; `--no-extensions` disables paid `opdomp_*` tools but model calls still
+  consume quota/network.
