@@ -1,5 +1,6 @@
 import type { BindingSummary, DictionarySummary, TmuxProbeRaw } from "../contracts";
 import { loadSibling } from "../paths";
+import { parseTmuxVersion } from "./version";
 
 interface RoseBinding {
   table: string;
@@ -103,14 +104,67 @@ export async function parseDictionary(raw: TmuxProbeRaw): Promise<DictionarySumm
   };
 }
 
-/** Resolve a chord sequence (e.g. ["C-b","g","1"]) against the dictionary built from `raw`. */
+/**
+ * Fold tmux 3.4 control chords to the base control-key spellings its key table uses.
+ *
+ * tmux 3.4 clears KEYC_CTRL after converting control chords to C0 codes
+ * (`key-string.c:284-302`), so `C-@`/`^@` resolve as `C-Space`, `C-[`/`^[` as `Escape`,
+ * `C-i`/`C-I`/`^i`/`^I` as `Tab`, `C-m`/`C-M`/`^m`/`^M` as `Enter`, and
+ * `C-A`..`C-Z` as `C-a`..`C-z`; `C-?` and `C-Space` stay put. Accepts a lowercase
+ * `c-` modifier and single-character caret shorthand. Chords carrying `M-` or `S-`
+ * modifiers are returned unchanged for rosebutton to resolve.
+ *
+ * Limits: quoted/escaped tokens and other legacy 3.4 folds (e.g. `0x00` -> `C-Space`)
+ * are not handled here.
+ */
+export function foldTmux34Chord(chord: string): string {
+  let base: string;
+  if (chord.startsWith("^")) {
+    if (chord.length !== 2) return chord;
+    base = chord.slice(1);
+  } else if (/^[Cc]-/.test(chord)) {
+    base = chord.slice(2);
+    if (base.length >= 2 && base[1] === "-") return chord;
+  } else {
+    return chord;
+  }
+  if (base === "@") return "C-Space";
+  if (base === "[") return "Escape";
+  if (base === "?") return "C-?";
+  if (base.length === 1 && /^[A-Za-z]$/.test(base)) {
+    const lower = base.toLowerCase();
+    if (lower === "i") return "Tab";
+    if (lower === "m") return "Enter";
+    return `C-${lower}`;
+  }
+  if (base.toLowerCase() === "space") return "C-Space";
+  return chord;
+}
+
+function isTmux34Version(version: string): boolean {
+  try {
+    const parsed = parseTmuxVersion(version);
+    return parsed.major === 3 && parsed.minor === 4;
+  } catch {
+    // Unparseable versions fall through to rosebutton's default resolution.
+    return false;
+  }
+}
+
+/**
+ * Resolve a chord sequence (e.g. ["C-b","g","1"]) against the dictionary built from `raw`.
+ * On tmux 3.4, control chords are folded before lookup; `table` optionally starts in a
+ * specific key table (e.g. "copy-mode").
+ */
 export async function resolveKeySequence(
   raw: TmuxProbeRaw,
   chords: string[],
+  table?: string,
 ): Promise<KeySequenceResolution> {
   const mod = await loadRoseDictionary();
   const { dictionary } = await buildRoseDictionary(mod, raw);
-  const resolution = mod.resolveSequence(dictionary, chords);
+  const foldedChords = isTmux34Version(raw.version) ? chords.map(foldTmux34Chord) : chords;
+  const resolution = mod.resolveSequence(dictionary, foldedChords, table);
   if (resolution.status === "complete") {
     return {
       status: "complete",

@@ -18,6 +18,7 @@ import {
   resolveKeySequence,
 } from "../src/tmux/index";
 import type { DictionarySummary, TmuxCapabilities, TmuxProbeRaw } from "../src/contracts";
+import { foldTmux34Chord } from "../src/tmux/dictionary";
 
 type FixtureVersion = "3.4" | "3.7" | "3.8";
 
@@ -387,6 +388,308 @@ describe("dictionary", () => {
     expect(partial.status).toBe("partial");
     expect(partial.table).toBe("prefix");
     expect(partial.command).toBeNull();
+  });
+
+  test("resolves exact prefix and move table sequences per version", async () => {
+    const raw38 = readFixtureRaw("3.8");
+
+    const move = await resolveKeySequence(raw38, ["C-b", "g", "1"]);
+    expect(move.status).toBe("complete");
+    expect(move.table).toBe("move");
+    expect(move.command).toBe("move-pane -P top-left");
+    expect(move.binding).toMatchObject({
+      table: "move",
+      key: "1",
+      canonicalKey: "1",
+      command: "move-pane -P top-left",
+    });
+
+    for (const version of ["3.4", "3.7"] as const) {
+      const missing = await resolveKeySequence(readFixtureRaw(version), ["C-b", "g", "1"]);
+      expect(missing.status).toBe("none");
+      expect(missing.table).toBe("prefix");
+      expect(missing.command).toBeNull();
+      expect(missing.binding).toBeUndefined();
+    }
+
+    const switchMove = await resolveKeySequence(raw38, ["C-b", "g"]);
+    expect(switchMove.status).toBe("complete");
+    expect(switchMove.table).toBe("prefix");
+    expect(switchMove.command).toBe("switch-client -T move");
+
+    const moveMiss = await resolveKeySequence(raw38, ["C-b", "g", "z"]);
+    expect(moveMiss.status).toBe("none");
+    expect(moveMiss.table).toBe("move");
+    expect(moveMiss.command).toBeNull();
+    expect(moveMiss.binding).toBeUndefined();
+
+    const rePrefix = await resolveKeySequence(raw38, ["C-b", "g", "C-b"]);
+    expect(rePrefix.status).toBe("partial");
+    expect(rePrefix.table).toBe("prefix");
+    expect(rePrefix.command).toBeNull();
+    expect(rePrefix.binding).toBeUndefined();
+
+    const afterRePrefix = await resolveKeySequence(raw38, ["C-b", "g", "C-b", "c"]);
+    expect(afterRePrefix.status).toBe("complete");
+    expect(afterRePrefix.table).toBe("prefix");
+    expect(afterRePrefix.command).toBe("new-window");
+    expect(afterRePrefix.binding).toMatchObject({ key: "c", canonicalKey: "c" });
+
+    const newWindow = await resolveKeySequence(raw38, ["C-b", "c"]);
+    expect(newWindow.status).toBe("complete");
+    expect(newWindow.table).toBe("prefix");
+    expect(newWindow.command).toBe("new-window");
+
+    for (const version of ["3.4", "3.7", "3.8"] as const) {
+      const prefixOnly = await resolveKeySequence(readFixtureRaw(version), ["C-b"]);
+      expect(prefixOnly.status).toBe("partial");
+      expect(prefixOnly.table).toBe("prefix");
+      expect(prefixOnly.command).toBeNull();
+      expect(prefixOnly.binding).toBeUndefined();
+    }
+  });
+
+  test("fixture canonicalisation and alias key presence", async () => {
+    const dicts: Record<FixtureVersion, DictionarySummary> = {
+      "3.4": await parseDictionary(readFixtureRaw("3.4")),
+      "3.7": await parseDictionary(readFixtureRaw("3.7")),
+      "3.8": await parseDictionary(readFixtureRaw("3.8")),
+    };
+    const mismatches = (version: FixtureVersion) =>
+      dicts[version].bindings.filter(
+        (binding) => binding.canonicalKey !== null && binding.key !== binding.canonicalKey,
+      );
+
+    expect(mismatches("3.4")).toEqual([
+      {
+        table: "copy-mode",
+        key: "M-C-b",
+        canonicalKey: "C-M-b",
+        command: "send-keys -X previous-matching-bracket",
+        repeat: false,
+      },
+      {
+        table: "copy-mode",
+        key: "M-C-f",
+        canonicalKey: "C-M-f",
+        command: "send-keys -X next-matching-bracket",
+        repeat: false,
+      },
+    ]);
+    expect(mismatches("3.7")).toEqual([]);
+    expect(mismatches("3.8")).toEqual([]);
+
+    for (const version of ["3.4", "3.7", "3.8"] as const) {
+      const bindings = dicts[version].bindings;
+      const matching = (key: string) =>
+        bindings.filter((binding) => binding.key === key || binding.canonicalKey === key);
+
+      expect(matching("M-{")).toEqual([
+        {
+          table: "copy-mode",
+          key: "M-{",
+          canonicalKey: "M-{",
+          command: "send-keys -X previous-paragraph",
+          repeat: false,
+        },
+      ]);
+      expect(matching("M-}")).toEqual([
+        {
+          table: "copy-mode",
+          key: "M-}",
+          canonicalKey: "M-}",
+          command: "send-keys -X next-paragraph",
+          repeat: false,
+        },
+      ]);
+      expect(matching("C-@")).toEqual([]);
+      expect(matching("C-Space")).toEqual([
+        {
+          table: "copy-mode",
+          key: "C-Space",
+          canonicalKey: "C-Space",
+          command: "send-keys -X begin-selection",
+          repeat: false,
+        },
+      ]);
+      if (version === "3.4") {
+        expect(matching("C-[")).toEqual([]);
+      } else {
+        expect(matching("C-[")).toEqual([
+          {
+            table: "copy-mode",
+            key: "C-[",
+            canonicalKey: "C-[",
+            command: "send-keys -X cancel",
+            repeat: false,
+          },
+          {
+            table: "copy-mode-vi",
+            key: "C-[",
+            canonicalKey: "C-[",
+            command: "send-keys -X clear-selection",
+            repeat: false,
+          },
+        ]);
+      }
+    }
+  });
+
+  test("folds tmux 3.4 control chord aliases but not 3.7/3.8", async () => {
+    const copyMode = await resolveKeySequence(readFixtureRaw("3.4"), ["C-@"], "copy-mode");
+    expect(copyMode.status).toBe("complete");
+    expect(copyMode.table).toBe("copy-mode");
+    expect(copyMode.command).toBe("send-keys -X begin-selection");
+    expect(copyMode.binding).toMatchObject({
+      table: "copy-mode",
+      key: "C-Space",
+      canonicalKey: "C-Space",
+    });
+
+    for (const version of ["3.7", "3.8"] as const) {
+      const raw = readFixtureRaw(version);
+      const unaliased = await resolveKeySequence(raw, ["C-@"], "copy-mode");
+      expect(unaliased.status).toBe("none");
+      expect(unaliased.table).toBe("copy-mode");
+      expect(unaliased.command).toBeNull();
+      expect(unaliased.binding).toBeUndefined();
+
+      const rootMiss = await resolveKeySequence(raw, ["C-@"]);
+      expect(rootMiss.status).toBe("none");
+      expect(rootMiss.table).toBe("root");
+
+      const controlSpace = await resolveKeySequence(raw, ["C-Space"], "copy-mode");
+      expect(controlSpace.status).toBe("complete");
+      expect(controlSpace.table).toBe("copy-mode");
+      expect(controlSpace.command).toBe("send-keys -X begin-selection");
+    }
+
+    const synthListKeys = [
+      "bind-key -T prefix Escape display-message esc-cmd",
+      "bind-key -T prefix Tab display-message tab-cmd",
+      "bind-key -T prefix Enter display-message enter-cmd",
+      "bind-key -T prefix C-a display-message ctrl-a-cmd",
+      "bind-key -T prefix C-Space display-message ctrl-space-cmd",
+      "bind-key -T prefix C-? display-message ctrl-question-cmd",
+      "bind-key -T prefix C-M-i display-message ctrl-meta-i-cmd",
+      "bind-key -T prefix C-S-i display-message ctrl-shift-i-cmd",
+      "bind-key -T prefix C-M-[ display-message ctrl-meta-bracket-cmd",
+    ].join("\n");
+    const raw34: TmuxProbeRaw = {
+      ...readFixtureRaw("3.4"),
+      listKeys: `${synthListKeys}\n`,
+    };
+    const raw37: TmuxProbeRaw = { ...raw34, version: "tmux 3.7" };
+
+    const resolved34: Array<[string[], string]> = [
+      [["C-b", "C-["], "display-message esc-cmd"],
+      [["C-b", "^["], "display-message esc-cmd"],
+      [["C-b", "c-["], "display-message esc-cmd"],
+       [["C-b", "C-i"], "display-message tab-cmd"],
+       [["C-b", "C-I"], "display-message tab-cmd"],
+       [["C-b", "^i"], "display-message tab-cmd"],
+       [["C-b", "^I"], "display-message tab-cmd"],
+       [["C-b", "c-i"], "display-message tab-cmd"],
+       [["C-b", "C-m"], "display-message enter-cmd"],
+       [["C-b", "C-M"], "display-message enter-cmd"],
+       [["C-b", "^m"], "display-message enter-cmd"],
+       [["C-b", "c-m"], "display-message enter-cmd"],
+       [["C-b", "C-A"], "display-message ctrl-a-cmd"],
+      [["C-b", "^A"], "display-message ctrl-a-cmd"],
+      [["C-b", "c-A"], "display-message ctrl-a-cmd"],
+      [["C-b", "C-@"], "display-message ctrl-space-cmd"],
+      [["C-b", "^@"], "display-message ctrl-space-cmd"],
+      [["C-b", "c-@"], "display-message ctrl-space-cmd"],
+      [["C-b", "C-Space"], "display-message ctrl-space-cmd"],
+      [["C-b", "c-Space"], "display-message ctrl-space-cmd"],
+      [["C-b", "C-?"], "display-message ctrl-question-cmd"],
+      [["C-b", "^?"], "display-message ctrl-question-cmd"],
+      [["C-b", "C-M-i"], "display-message ctrl-meta-i-cmd"],
+      [["C-b", "M-C-i"], "display-message ctrl-meta-i-cmd"],
+      [["C-b", "C-S-i"], "display-message ctrl-shift-i-cmd"],
+      [["C-b", "C-M-["], "display-message ctrl-meta-bracket-cmd"],
+    ];
+    for (const [chords, command] of resolved34) {
+      const resolved = await resolveKeySequence(raw34, chords);
+      expect(resolved.status).toBe("complete");
+      expect(resolved.table).toBe("prefix");
+      expect(resolved.command).toBe(command);
+    }
+
+     for (const chords of [
+       ["C-b", "C-["],
+       ["C-b", "C-i"],
+       ["C-b", "C-I"],
+       ["C-b", "C-m"],
+       ["C-b", "C-A"],
+       ["C-b", "C-@"],
+     ]) {
+      const resolved = await resolveKeySequence(raw37, chords);
+      expect(resolved.status).toBe("none");
+      expect(resolved.table).toBe("prefix");
+      expect(resolved.command).toBeNull();
+    }
+
+    const resolved37: Array<[string[], string]> = [
+       [["C-b", "Escape"], "display-message esc-cmd"],
+       [["C-b", "Tab"], "display-message tab-cmd"],
+       [["C-b", "Enter"], "display-message enter-cmd"],
+       [["C-b", "C-a"], "display-message ctrl-a-cmd"],
+      [["C-b", "C-Space"], "display-message ctrl-space-cmd"],
+      [["C-b", "C-?"], "display-message ctrl-question-cmd"],
+      [["C-b", "C-M-i"], "display-message ctrl-meta-i-cmd"],
+      [["C-b", "C-S-i"], "display-message ctrl-shift-i-cmd"],
+      [["C-b", "C-M-["], "display-message ctrl-meta-bracket-cmd"],
+    ];
+    for (const [chords, command] of resolved37) {
+      const resolved = await resolveKeySequence(raw37, chords);
+      expect(resolved.status).toBe("complete");
+      expect(resolved.table).toBe("prefix");
+      expect(resolved.command).toBe(command);
+    }
+  });
+
+  test("foldTmux34Chord folds only the documented 3.4 control forms", () => {
+    expect(foldTmux34Chord("C-@")).toBe("C-Space");
+    expect(foldTmux34Chord("^@")).toBe("C-Space");
+    expect(foldTmux34Chord("c-@")).toBe("C-Space");
+    expect(foldTmux34Chord("C-[")).toBe("Escape");
+    expect(foldTmux34Chord("^[")).toBe("Escape");
+    expect(foldTmux34Chord("c-[")).toBe("Escape");
+     expect(foldTmux34Chord("C-i")).toBe("Tab");
+     expect(foldTmux34Chord("^i")).toBe("Tab");
+     expect(foldTmux34Chord("c-i")).toBe("Tab");
+     expect(foldTmux34Chord("C-I")).toBe("Tab");
+     expect(foldTmux34Chord("^I")).toBe("Tab");
+     expect(foldTmux34Chord("C-m")).toBe("Enter");
+     expect(foldTmux34Chord("C-M")).toBe("Enter");
+     expect(foldTmux34Chord("^m")).toBe("Enter");
+     expect(foldTmux34Chord("c-m")).toBe("Enter");
+     expect(foldTmux34Chord("C-A")).toBe("C-a");
+    expect(foldTmux34Chord("c-Z")).toBe("C-z");
+    expect(foldTmux34Chord("^B")).toBe("C-b");
+    expect(foldTmux34Chord("c-b")).toBe("C-b");
+    expect(foldTmux34Chord("C-?")).toBe("C-?");
+    expect(foldTmux34Chord("^?")).toBe("C-?");
+    expect(foldTmux34Chord("C-Space")).toBe("C-Space");
+    expect(foldTmux34Chord("c-Space")).toBe("C-Space");
+
+    for (const chord of [
+      "M-C-b",
+      "C-M-b",
+      "M-C-[",
+      "C-M-[",
+      "C-S-i",
+      "S-C-i",
+      "M-^i",
+      "C-M-S-i",
+      "c-M-b",
+    ]) {
+      expect(foldTmux34Chord(chord)).toBe(chord);
+    }
+    for (const chord of ["C-!", "C-1", "C-Tab", "Space", "NotAKey", "C-", "^Space"]) {
+      expect(foldTmux34Chord(chord)).toBe(chord);
+    }
   });
 });
 

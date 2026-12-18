@@ -77,53 +77,122 @@ const DEFAULT_TABLE_BINDINGS: readonly TableBindingSpec[] = [
 ];
 
 /**
+ * Trim surrounding whitespace without eating whitespace escaped by a trailing
+ * backslash (e.g. `\ ` must survive to be decoded as Space).
+ */
+function trimKeyToken(input: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && input[start]!.trim() === "") start += 1;
+  while (end > start && input[end - 1]!.trim() === "") {
+    let backslashes = 0;
+    for (let i = end - 2; i >= start && input[i] === "\\"; i -= 1) backslashes += 1;
+    if (backslashes % 2 === 1) break;
+    end -= 1;
+  }
+  return input.slice(start, end);
+}
+
+/**
+ * Decode tmux config backslash escapes once (left to right): generic `\x`
+ * yields literal `x`, octal `\NNN` (000-377) yields its byte, `\uNNNN` /
+ * `\UNNNNNNNN` yields its code point, and a trailing lone backslash survives.
+ */
+function decodeTmuxEscapes(input: string): { text: string; hadEscape: boolean } {
+  let text = "";
+  let hadEscape = false;
+  for (let i = 0; i < input.length; ) {
+    if (input[i] !== "\\") {
+      text += input[i];
+      i += 1;
+      continue;
+    }
+    hadEscape = true;
+    if (i + 1 >= input.length) {
+      text += "\\";
+      break;
+    }
+    const next = input[i + 1]!;
+    if (next === "u" || next === "U") {
+      const width = next === "u" ? 4 : 8;
+      const digits = input.slice(i + 2, i + 2 + width);
+      if (digits.length === width && /^[0-9a-fA-F]+$/.test(digits)) {
+        const codePoint = Number.parseInt(digits, 16);
+        if (codePoint <= 0x10ffff) {
+          text += String.fromCodePoint(codePoint);
+          i += 2 + width;
+          continue;
+        }
+      }
+    }
+    const octal = input.slice(i + 1, i + 4);
+    if (octal.length === 3 && /^[0-7]{3}$/.test(octal)) {
+      const value = Number.parseInt(octal, 8);
+      if (value <= 0o377) {
+        text += String.fromCharCode(value);
+        i += 4;
+        continue;
+      }
+    }
+    text += next;
+    i += 2;
+  }
+  return { text, hadEscape };
+}
+
+/**
  * Normalize a tmux key token so keys can be compared across tmux versions.
  *
- * Rules (simple and deterministic):
- * - trim surrounding whitespace and strip one pair of surrounding quotes
- *   (`"..."` or `'...'`), unescaping `\"`/`\\` inside double quotes;
- * - pull leading `C-`, `M-`, `S-` modifiers (in any order) and re-emit them
- *   canonically as `C-`, then `M-`, then `S-` (duplicates collapse);
- * - preserve the base key exactly, case-sensitive (`B` stays `B`, `b` stays `b`).
+ * Rules:
+ * - trim surrounding whitespace (preserving escaped trailing whitespace) and
+ *   strip one pair of surrounding quotes (`"..."` or `'...'`);
+ * - decode tmux config backslash escapes (generic `\x`, octal `\NNN`,
+ *   `\uNNNN`/`\UNNNNNNNN`; a trailing lone backslash stays literal);
+ * - map quoted or escaped single-space tokens to `Space`, while a raw
+ *   single-space string (list-keys' decoded `0x20`) stays empty so it never
+ *   pollutes `Space`; `canonicalKey` `0x20` carries that identity;
+ * - fold caret notation (`^b`, `^B`, `^C-b`) and leading lowercase or
+ *   uppercase `C-`/`M-`/`S-` modifiers into canonical `C-`, `M-`, `S-` order;
+ *   duplicates collapse and the base key case is preserved.
  *
- * Limits: this is NOT a tmux key parser. It does not expand `^x`, C0 names,
- * key aliases across versions (`C-@` vs `C-Space`, `C-[` vs `Escape`), key
- * codes/octal escapes, or mouse/`User` tokens; callers comparing raw keys
- * must handle those separately.
+ * Limits: this is NOT a full tmux key parser. It does not resolve cross-version
+ * key aliases (`C-@` vs `C-Space`, `C-[` vs `Escape`, `Tab` vs `C-i`) or
+ * mouse/`User` tokens.
  */
 export function normalizeBindingKey(key: string): string {
-  let s = key.trim();
+  let s = trimKeyToken(key);
+  let wasQuoted = false;
   if (s.length >= 2) {
     const first = s[0];
     const last = s[s.length - 1];
-    if (first === '"' && last === '"') {
-      s = s.slice(1, -1).replace(/\\(["\\])/g, "$1");
-    } else if (first === "'" && last === "'") {
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
       s = s.slice(1, -1);
+      wasQuoted = true;
     }
   }
+
+  const { text, hadEscape } = decodeTmuxEscapes(s);
+  if (text === " " && (wasQuoted || hadEscape)) return "Space";
+  s = text;
 
   let hasC = false;
   let hasM = false;
   let hasS = false;
+
+  if (s.length > 1 && s.startsWith("^")) {
+    hasC = true;
+    s = s.slice(1);
+    if (s.length === 1) s = s.toLowerCase();
+  }
+
   // Require at least one base character after each modifier prefix.
   while (s.length > 2) {
-    if (s.startsWith("C-")) {
-      hasC = true;
-      s = s.slice(2);
-      continue;
-    }
-    if (s.startsWith("M-")) {
-      hasM = true;
-      s = s.slice(2);
-      continue;
-    }
-    if (s.startsWith("S-")) {
-      hasS = true;
-      s = s.slice(2);
-      continue;
-    }
-    break;
+    const prefix = s.slice(0, 2).toLowerCase();
+    if (prefix === "c-") hasC = true;
+    else if (prefix === "m-") hasM = true;
+    else if (prefix === "s-") hasS = true;
+    else break;
+    s = s.slice(2);
   }
 
   let canonical = "";
@@ -146,20 +215,23 @@ const RESERVED_TABLE_NAMES: Record<string, true> = {
 const TABLE_NAME_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
- * Quote a key token when it contains whitespace or tmux config metacharacters
- * (`;`, `#`, quotes). Already-quoted keys and backslash-escaped tokens pass
- * through unchanged.
+ * Emit a tmux-config-valid key token for a normalized key. Simple names
+ * (`[A-Za-z0-9_-]+`) stay unquoted; every other ASCII character is escaped
+ * with a backslash (`;` -> `\;`, `~` -> `\~`, space -> `\ `, `\` -> `\\`).
+ * This avoids tmux's `~` expansion and quote/backslash double-escaping traps.
  */
 function formatKeyToken(key: string): string {
-  const k = key.trim();
-  if (k === "") return '""';
-  if (k.length >= 2 && ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'")))) {
-    return k;
+  if (/^[A-Za-z0-9_-]+$/.test(key)) return key;
+  let formatted = "";
+  for (const ch of key) {
+    const codePoint = ch.codePointAt(0) ?? 0;
+    if (codePoint > 0x7f || /^[A-Za-z0-9_-]$/.test(ch)) {
+      formatted += ch;
+    } else {
+      formatted += `\\${ch}`;
+    }
   }
-  if (/[\s;#'"]/.test(k)) {
-    return `"${k.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  }
-  return k;
+  return formatted;
 }
 
 /** Quote a command as a single tmux config token when it contains whitespace. */
@@ -223,9 +295,8 @@ export function planBindings(dictionary: DictionarySummary, opts: PlanBindingsOp
 
   let entryKey = "";
 
-  const requestedRaw = opts.entryKey !== undefined ? opts.entryKey.trim() : "";
-  if (requestedRaw !== "") {
-    const requested = normalizeBindingKey(requestedRaw);
+  const requested = opts.entryKey !== undefined ? normalizeBindingKey(opts.entryKey) : "";
+  if (requested !== "") {
     const existingCommand = occupied.get(requested);
     if (existingCommand === undefined) {
       entryKey = requested;
@@ -246,7 +317,7 @@ export function planBindings(dictionary: DictionarySummary, opts: PlanBindingsOp
 
   if (entryKey === "") {
     skipped.push({
-      key: requestedRaw !== "" ? normalizeBindingKey(requestedRaw) : "entryKey",
+      key: requested !== "" ? requested : "entryKey",
       reason: "no free prefix-table candidate key available",
     });
   }
@@ -267,8 +338,13 @@ export function planBindings(dictionary: DictionarySummary, opts: PlanBindingsOp
   lines.push(`unbind-key -a -q -T ${tableName}`);
   for (const binding of bindings) {
     const repeatFlag = binding.repeat === true ? "-r " : "";
+    const key = normalizeBindingKey(binding.key);
+    if (key === "") {
+      skipped.push({ key: binding.key, reason: "empty key token after normalization; binding skipped" });
+      continue;
+    }
     lines.push(
-      `bind-key ${repeatFlag}-T ${tableName} ${formatKeyToken(binding.key)} ${formatCommandToken(binding.command)}`,
+      `bind-key ${repeatFlag}-T ${tableName} ${formatKeyToken(key)} ${formatCommandToken(binding.command)}`,
     );
   }
   if (entryKey !== "") {
