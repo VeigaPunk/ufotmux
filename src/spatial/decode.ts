@@ -110,6 +110,26 @@ const USB_WIRE_BYTES = 64;
 const BT_FULL_WIRE_BYTES = 78;
 const BT_SIMPLE_WIRE_BYTES = 10;
 
+const IMU_CALIBRATION_KEYS: readonly (keyof ImuCalibration)[] = [
+  "gyroPitchBias",
+  "gyroYawBias",
+  "gyroRollBias",
+  "gyroPitchPlus",
+  "gyroPitchMinus",
+  "gyroYawPlus",
+  "gyroYawMinus",
+  "gyroRollPlus",
+  "gyroRollMinus",
+  "gyroSpeedPlus",
+  "gyroSpeedMinus",
+  "accXPlus",
+  "accXMinus",
+  "accYPlus",
+  "accYMinus",
+  "accZPlus",
+  "accZMinus",
+];
+
 // Import the intact decoder directly (not the barrel); top-level await keeps the public parsing
 // helpers synchronous once this module has loaded.
 const dualsense = await loadSibling<SiblingDualSenseModule>(
@@ -127,9 +147,15 @@ export function hatToDpad(hat: number): DpadState {
   return dualsense.hatToDpad(hat);
 }
 
+function hexIssue(compact: string): string | null {
+  if (!/^[0-9a-fA-F]+$/.test(compact)) return "contains non-hex characters";
+  if (compact.length % 2 !== 0) return "has an odd number of hex digits";
+  return null;
+}
+
 function decodeHexDigits(text: string): Uint8Array | null {
   const compact = text.replace(/\s+/g, "");
-  if (compact.length === 0 || compact.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(compact)) return null;
+  if (compact.length === 0 || hexIssue(compact) !== null) return null;
   const bytes = new Uint8Array(compact.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(compact.slice(i * 2, i * 2 + 2), 16);
   return bytes;
@@ -170,6 +196,13 @@ function resolveCalibration(value: unknown): ImuCalibration | undefined {
     return parsed;
   }
   if (typeof value !== "object") throw new Error("DualSense IMU calibration must be an object or hex string");
+  const record = value as Record<string, unknown>;
+  for (const key of IMU_CALIBRATION_KEYS) {
+    const field = record[key];
+    if (typeof field !== "number" || !Number.isFinite(field)) {
+      throw new Error(`DualSense IMU calibration field "${key}" must be a finite number`);
+    }
+  }
   return value as ImuCalibration;
 }
 
@@ -248,10 +281,12 @@ export async function decodeReportsFromHexLines(
     const lineNumber = index + 1;
     const line = hexLines[index]!.trim();
     if (line === "" || line.startsWith("#")) continue;
-    const bytes = decodeHexDigits(line);
-    if (bytes === null) {
-      throw new Error(`DualSense hex line ${lineNumber}: invalid hex (expected an even number of hex digits)`);
+    const compact = line.replace(/\s+/g, "");
+    const issue = compact.length === 0 ? "is empty" : hexIssue(compact);
+    if (issue !== null) {
+      throw new Error(`DualSense hex line ${lineNumber}: invalid hex (${issue})`);
     }
+    const bytes = decodeHexDigits(compact)!;
     reports.push(frameKind(bytes, lineNumber, vendorId, productId, calibration));
   }
   return reports;
