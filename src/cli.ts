@@ -208,7 +208,7 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     tableName: parsed.flags["table-name"],
   });
   const skippedByName = new Map<string, { name: string; reason: string }>();
-  for (const entry of [...optionResult.skipped, ...themeResult.skipped, ...config.skipped]) {
+  for (const entry of [...themeResult.skipped, ...optionResult.skipped, ...config.skipped]) {
     if (!skippedByName.has(entry.name)) skippedByName.set(entry.name, entry);
   }
   const skipped = [...skippedByName.values()];
