@@ -1,0 +1,138 @@
+# Autoresearch verification (recursive self-improvement)
+
+`bettermux` does not reimplement the optimization loop. It wraps the
+`rosebutton-agent` autoresearch harness in a bounded run + fail-closed evidence
+check, because a zero exit code alone does **not** prove a clean improvement.
+
+## What the loop does
+
+1. `rosebutton-agent/autoresearch/make-repo.sh <repoDir> <decode|colour>` builds a
+   disposable Git repository in scratch (`main` baseline commit). It copies the
+   frozen benchmark template (`autoresearch.sh`, `bench/`, `golden/`,
+   `autoresearch.meta.json`, `README.md`, `.gitignore`) and vendors the editable
+   sources under `work/` from `RB_ROSEBUTTON_DIR` or `RB_XXT_DIR`. It then runs
+   golden generation and negative self-checks (wrong golden / tampered timed
+   rounds must fail closed with `GUARD FAIL` + `METRIC ...=999999` + exit 1).
+2. `rosebutton-agent/autoresearch/drive.ts <repoDir> --model <selector>
+   --iterations <n> --max-seconds <s>` starts `omp --mode rpc` with extensions,
+   MCP, LSP, context files, skills and rules disabled and sends
+   `/autoresearch <goal>`. The model edits only `work/`, runs the guarded
+   benchmark through `run_experiment`, and logs baseline + experiments. Kept
+   experiments are committed on an `autoresearch/*` branch. The driver writes
+   `summary.json`, `summary.txt`, RPC logs and the results DB under
+   `<repoDir>/autoresearch-out/`.
+3. The substrate isolates work execution with `bwrap --unshare-all`; golden
+   digests and the single trusted `METRIC <name>=<value>` line live in the parent
+   process. `bwrap` is a hard requirement: without it the substrate fails closed.
+4. `bun scripts/verify-autoresearch.ts` (or `runAutoresearchLoop`) parses
+   `summary.json`, reads commits from the initial commit to `HEAD`, and evaluates
+   the evidence contract below.
+
+## Commands
+
+Build prerequisites: Bun 1.4+, `git`, `bwrap`, `omp`, and access to the model
+selector (`@m_flash` is remote AMR and consumes quota). Defaults resolve
+`RB_ROSEBUTTON_DIR` / `RB_XXT_DIR` from the sibling checkouts (override with env
+vars if needed); `TMPDIR`/`TMUX_TMPDIR` stay inside the run scratch directory.
+
+Live run, colour template (~30–120 s; default directory below is required
+explicitly with `--dir`):
+
+```sh
+bun scripts/verify-autoresearch.ts \
+  --kind colour \
+  --dir /fast/scratch/ufotmux/autoresearch-runs/colour-$(date +%Y%m%d-%H%M%S) \
+  --iterations 2 --max-seconds 300 --model @m_flash
+```
+
+Live run, decode template (slower: 32,000 fresh reports per round):
+
+```sh
+bun scripts/verify-autoresearch.ts \
+  --kind decode \
+  --dir /fast/scratch/ufotmux/autoresearch-runs/decode-$(date +%Y%m%d-%H%M%S) \
+  --iterations 2 --max-seconds 300 --model @m_flash
+```
+
+Add `--json` for machine-readable output. Exit status is `0` iff the evidence
+verdict is `ok`; usage or evidence-read errors exit `2`.
+
+Offline mode validates an existing summary and repository without running the
+loop or touching the model:
+
+```sh
+bun scripts/verify-autoresearch.ts \
+  --summary /fast/scratch/ufotmux/autoresearch-runs/colour-<run>/autoresearch-out/summary.json \
+  --commits-from /fast/scratch/ufotmux/autoresearch-runs/colour-<run> \
+  --json
+```
+
+Underlying harness commands (invoked by `runAutoresearchLoop` from
+`rosebutton-agent`, never through a shell string):
+
+```sh
+bash /home/vgpnk/Projects/rosebutton-agent/autoresearch/make-repo.sh <repoDir> colour
+bun  /home/vgpnk/Projects/rosebutton-agent/autoresearch/drive.ts <repoDir> \
+  --model @m_flash --iterations 2 --max-seconds 300
+```
+
+Unit tests are offline and deterministic:
+
+```sh
+bun test tests/autoresearch.test.ts
+```
+
+## Evidence contract
+
+Every check must pass for `ok: true`:
+
+- `outcome` is `"capped"` or `"settled"`.
+- `ompExitCode === 0` (required; non-zero or missing fails).
+- `promptStatus === "completed"` and `promptCompleted === true`.
+- `guardFailedEver === false` and `auditFailedEver === false`.
+- `outsideScope` exists and is an empty array.
+- `baselineMetric` and `bestMetric` are finite numbers and `bestMetric` strictly
+  improves on `baselineMetric` (`lower`: best < baseline; `higher`: best >
+  baseline). `improved` must be true.
+- Commit evidence (`commits` provided or `requireCommits`):
+  - at least one commit exists whenever the metric improved;
+  - every changed path in every commit is strictly under `work/` — paths such as
+    `bench/...`, `golden/...`, `autoresearch.sh`, `fixture/...`, absolute paths
+    or `..` escapes fail `commitScope`.
+
+`summary.json` fields checked by the grader: `outcome`, `ompExitCode`,
+`promptStatus`, `promptCompleted`, `guardFailedEver`, `auditFailedEver`,
+`outsideScope`, `baselineMetric`, `bestMetric`, plus `direction` (used for
+direction). Git commits are read with
+`git -C <repo> log --format=%H --name-only --no-renames <initial>..HEAD`.
+
+## Pitfalls
+
+- **Exit 0 is not clean.** The driver can exit 0 with `outcome: "capped"` while
+  `guardFailedEver: true` and/or `outsideScope` is non-empty. Always check the
+  summary fields and git history; never trust the exit code alone.
+- **Scope violations do not fail exit.** Scope/off-limits are records, not gates:
+  OMP still commits a kept run that touched frozen files, and the driver only
+  surfaces it in `outsideScope` / `guardFailedEver`. An off-limits path inside
+  `work/` is still a violation.
+- **Source drift and zeroed rosebutton files.** `make-repo.sh` copies live
+  sources from `RB_ROSEBUTTON_DIR` / `RB_XXT_DIR` and only checks `-f` (existence).
+  The damaged rosebutton worktree currently has 54 zero-byte files including
+  `src/core/schema.ts`; its empty file is copied into the decode baseline commit
+  (currently harmless only because `dualsense.ts` imports `Json` as a type).
+  Record source commit / file hashes and do not treat a live-worktree copy as a
+  pinned provenance snapshot.
+- **bwrap is required.** Without bubblewrap/user namespaces, `make-repo.sh` and
+  the substrates fail closed (`GUARD FAIL`, `METRIC <name>=999999`, exit 1).
+- **`--iterations 2` means baseline + 1 experiment.** `--iterations` counts the
+  baseline run; `--iterations 1` records only the baseline and can never prove
+  improvement.
+- **Budget and noise.** Historical live colour/decode runs take roughly 60–120 s
+  (sometimes 3+ min under load); the default `--max-seconds 300` leaves margin.
+  `wallSeconds >= max-seconds` is summarized as `timeout` (exit 2), even if a
+  cap was reached. Metric variance under host load can be 30%+, so a single
+  small improvement is weak evidence.
+- **Scratch isolation.** `runAutoresearchLoop` rejects `/tmp` targets, the
+  bettermux checkout, and non-empty/missing-parent directories; `--dir` must be
+  explicit for live CLI runs. `@m_flash` is a remote model; `--no-extensions`
+  disables paid `opdomp_*` tools but model calls still consume quota/network.
