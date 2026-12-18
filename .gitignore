@@ -1,0 +1,5 @@
+.tower/
+out/
+node_modules/
+*.log
+.DS_Store

@@ -1,0 +1,85 @@
+# 10 — rosebutton DualSense HID decoder (fixtures, layouts, calibration, CRC)
+
+## Verdict
+- **MEASURED**: `dualsense.ts`/`crc32.ts`/`descriptor.ts`/`types.ts` are intact and self-contained; importing `src/capture/hid/dualsense.ts` directly in Bun 1.4.4 works, but importing the barrel `src/capture/hid/index.ts` **fails today** (`SyntaxError: Export named 'OBSERVATION_SCHEMA' not found in module src/core/schema.ts`) because `webhid.ts` value-imports the zeroed `schema.ts` (SOURCE: `webhid.ts:5`, MEASURED command exit 1).
+- **MEASURED**: all **39** report fixtures in `/home/vgpnk/Projects/rosebutton-agent/src/pad/fixtures/*.hex` (1950 lines, 50 each, all 64-byte USB `0x01` wire frames) decode with `decodeDualSense(0x01, payload, 0x0ce6, calibration)`: **1950 ok / 0 fail**, decoder `dualsense-usb-0x01`, transport `usb`. Fixtures are all USB; BT `0x31` (78B wire / 77B payload) and BT simple `0x01` (10B wire / 9B payload) were verified with synthetic frames built from the rest payload + `crc32Seeded`.
+- **SOURCE**: three DualSense decoders keyed by report id: USB `0x01` (63B payload), BT `0x31` (77B: `bt_header` + 63B common + `bt_extra_9` + CRC-32), BT simple `0x01` (9B: sticks, buttons, triggers after buttons; no IMU/touch/battery). `decodeSonyReport` gates on vendor `0x054c` and routes PID `0x0ce6→dualsense`, `0x0df2→dualsense-edge`, DS4 PIDs `0x05c4/0x09cc/0x0ba0` to `decodeDs4` (`dualsense.ts:14-19,147-170,595-657,784-789`).
+- **MEASURED**: calibration fixture `calibration.hex` (41B, leading `0x05`) parses identically with or without the report-id byte (40B); 17 s16le fields, gyro bias `[0,-3,0]`, gyro ±≈8843–8857, speed `540+540`, accel ranges ≈16400.
+- **MEASURED**: BT 0x31 synthetic frame round-trips CRC (`stored == computed == 2755099675`, `crcOk: true`), corrupt byte → `crcOk: false`; audio-variant bit (`bt_header` bit1 = `0x12`) yields `controls: {}` + `fields.audio_frame` (72B hex) instead of phantom presses.
+- **MEASURED/SOURCE**: touch points are 4-byte packed 12-bit x/y + 7-bit id + active bit; inactive slots can carry **stale coordinates** (`touch-stale-slot.hex`: t1 inactive id=9 x=1200 y=800) — gate on `active`.
+- **SOURCE pitfall**: `decodeDualSense(0x01, data)` falls back to `dualsense-bt-simple-0x01` for **any** payload length 9..62 (e.g. truncated 62B USB decodes as BT simple with huge `trailing`, no error); only <9 returns null.
+- **MEASURED**: LSP had `No language servers configured for this project`; callers/definitions traced via `lsp symbols` (syntactic fallback) + `grep`.
+
+## Evidence
+
+### Exports (SOURCE: dualsense.ts:14-789; MEASURED `Object.keys` of module)
+- Constants: `SONY_VENDOR_ID=0x054c`, `PID_DUALSENSE=0x0ce6`, `PID_DUALSENSE_EDGE=0x0df2`, `PID_DS4_V1=0x05c4`, `PID_DS4_V2=0x09cc`, `PID_DS4_DONGLE=0x0ba0`.
+- Types: `ControllerModel`, `HidTransport`, `DecodedReport` (`decoder`,`model`,`transport`,`fields`,`controls`,`seqNumber?`,`sensorTimestamp?`,`crcOk?`), `FieldType`, `Confidence`, `LayoutField`, `DpadState`, `TouchPoint`, `ImuCalibration`, `CalibratedImu`.
+- Data/functions: `REPORT_LAYOUTS` (6 decoder ids), `layoutLength`, `normalizeStick`, `normalizeTrigger`, `hatToDpad`, `decodeTouchPoint`, `encodeTouchPoint`, `parseDualSenseCalibration`, `parseDs4Calibration`, `calibrateImu`, `dualSenseBatteryKernel`, `dualSenseBatteryDs4Windows`, `controllerModelFor`, `decodeDualSense`, `ds4BatteryKernel`, `ds4BatteryDs4Windows`, `decodeDs4`, `isDs4ProductId`, `isDualSenseProductId`, `decodeSonyReport`.
+- `crc32.ts`: `PS_INPUT_CRC_SEED=0xa1`, `PS_OUTPUT_CRC_SEED=0xa2`, `PS_FEATURE_CRC_SEED=0xa3`, `crc32`, `crc32Seeded`, `checkBtInputCrc` (`BtCrcCheck{stored,computed,ok}`).
+- `descriptor.ts`: `usagePageName`, `usageName`, `summarizeReport`, `summarizeCollection`, `summarizeCollections`, `inputReportLengths`, `ReportSummary` (WebHID `collections` JSON; no raw descriptor). `types.ts`: structural read-only `Hid*Like` interfaces (deliberately no send/receive feature/report methods, `types.ts:1-4`).
+- `index.ts` re-exports all five; broken under the 54-zeroed-file tree (above).
+
+### Layouts (`REPORT_LAYOUTS`, offsets into WebHID `data` = report-id excluded; dualsense.ts:57-170)
+
+`dualsense-usb-0x01` (63B, 32 fields):
+`0 lx u8 | 1 ly u8 | 2 rx u8 | 3 ry u8 | 4 left_trigger u8 | 5 right_trigger u8 | 6 seq_number u8 | 7 buttons0 u8 | 8 buttons1 u8 | 9 buttons2 u8 | 10 buttons3 u8(unverified) | 11 packet_sequence u32le | 15 gyro_x s16le | 17 gyro_y s16le | 19 gyro_z s16le | 21 accel_x s16le | 23 accel_y s16le | 25 accel_z s16le | 27 sensor_timestamp u32le | 31 sensor_temp u8 | 32 touch0 bytes4 | 36 touch1 bytes4 | 40 touch_packet_counter u8 | 41 r2_trigger_status u8 | 42 l2_trigger_status u8 | 43 trigger_reserved bytes4 | 47 trigger_effect_type_pair u8 | 48 timer2 u32le | 52 status0 u8 | 53 status1 u8 | 54 status2 u8 | 55 reserved4 bytes8`
+
+`dualsense-bt-0x31` (77B, 35 fields) = `0 bt_header u8` + same 63B common at **+1** + `64 bt_extra_9 bytes9` + `73 crc32 u32le` (fields: touch_packet_counter@41, status0@53, status1@54, timer2@49, etc.).
+
+`dualsense-bt-simple-0x01` (9B): `0 lx | 1 ly | 2 rx | 3 ry | 4 buttons0 | 5 buttons1 | 6 buttons2 | 7 left_trigger | 8 right_trigger` (triggers after buttons).
+
+DS4 layouts also exported (`dualsense.ts:154-170`): `ds4-usb-0x01` 63B, `ds4-bt-0x11` 77B, `ds4-bt-simple-0x01` 9B. `layoutLength` returns last `offset+size`.
+
+### Calibration (dualsense.ts:268-383)
+- `parseDualSenseCalibration(feature)`: accepts 41B with report id `0x05` or 40B without; requires `>= base+34`; 17 s16le values in order `gyroPitchBias,gyroYawBias,gyroRollBias, gyroPitchPlus,gyroPitchMinus,gyroYawPlus,gyroYawMinus,gyroRollPlus,gyroRollMinus, gyroSpeedPlus,gyroSpeedMinus, accXPlus,accXMinus,accYPlus,accYMinus,accZPlus,accZMinus`. Returns null on short buffer. **No feature CRC check** (`PS_FEATURE_CRC_SEED` unused here).
+- `parseDs4Calibration(feature, reportId)`: `0x02` USB 37B with same interleaved order; `0x05` BT 41B with separate plus/minus order (`DS4_CAL_ORDER_BT`, dualsense.ts:310-320).
+- `calibrateImu(gyro, accel, c)` returns `{gyroKernelDps, gyroSdlDps, accelG}`:
+  - `speed2x = gyroSpeedPlus + gyroSpeedMinus` (fixture = 1080).
+  - Kernel gyro: `denom = |plus-bias| + |minus-bias|`; if 0 → `raw * 2048/32767`; else `raw * speed2x / denom` (bias NOT subtracted).
+  - SDL gyro: `denom = plus - minus`; 0 → null; else `(raw - bias) * speed2x / denom`. Kernel vs SDL conflict exposed side by side (`docs/recon/07` §8 #6).
+  - Accel: `range = plus - minus`; if 0 → `raw * 4/32767`; else `bias = plus - trunc(range/2)`, `((raw-bias)*2)/range` g.
+- Fixture values: `gyroPitchBias=0, gyroYawBias=-3, gyroRollBias=0, gyroPitch±=8843/-8847, gyroYaw±=8843/-8857, gyroRoll±=8846/-8845, gyroSpeed±=540/540, accX±=8202/-8210, accY±=8138/-8273, accZ±=8178/-8229`.
+- With calibration, `addImu` also writes dotted fields `gyro_{x,y,z}.calibrated_kernel_dps`, `gyro_{x,y,z}.calibrated_sdl_dps`, `accel_{x,y,z}.calibrated_g`, and controls `imu.gyro.{x,y,z}.calibrated`, `imu.accel.{x,y,z}.calibrated` (dualsense.ts:446-466).
+
+### CRC (crc32.ts:1-55)
+- Standard IEEE CRC-32 (poly 0xEDB88320, init 0xFFFFFFFF, final xor). `crc32("123456789")=0xcbf43926` (MEASURED).
+- BT input: `checkBtInputCrc(0x31, data)` → stored u32le at `data[len-4..]`, computed over `[0xA1, reportId, ...data[0..len-4]]`. Null if `len<4`. For BT 0x31 decode it is called on `data.subarray(0,77)`; computed covers `bt_header + 63B common + bt_extra_9` (73B) with prefix `[0xA1,0x31]`. Output/feature seeds `0xA2/0xA3` defined, not used by this decoder. USB reports have no CRC.
+
+### Buttons / touch / battery / status (dualsense.ts:385-593)
+- `buttons0`: low nibble hat (`0=N,1=NE,2=E,3=SE,4=S,5=SW,6=W,7=NW, 8..15 released`), bit4 square, bit5 cross, bit6 circle, bit7 triangle. Dotted fields `buttons0.hat`, `buttons0.hat_direction`, `buttons0.square/cross/circle/triangle`.
+- `buttons1` bits 0..7: `l1,r1,l2_digital,r2_digital,create,options,l3,r3` (DS4: `share`).
+- `buttons2`: bit0 `ps_home`, bit1 `touchpad_click`, bit2 `mic_mute`, bit3 `b3_unknown`, bit4 `edge_fn1`, bit5 `edge_fn2`, bit6 `edge_left_paddle`, bit7 `edge_right_paddle`. Edge bits decoded for every PID; `buttons2.edge_bits_reported_by_kernel = (productId===0x0df2)`.
+- Controls mapping: `face.bottom/right/left/top` (cross/circle/square/triangle), `shoulder.l1/r1`, `trigger.l2/r2` (digital), `meta.create/options/ps`, `stick.l3/r3`, `dpad.up/down/left/right`, `touchpad.click`, `mute`, `edge.fn1/fn2`, `edge.paddle.left/right`.
+- Sticks: `normalizeStick(v)= v>=128 ? (v-128)/127 : (v-128)/128` → `axis.lx/ly/rx/ry` (0→-1, 128→0, 255→+1). Triggers `v/255` → `trigger.l2.value/r2.value`.
+- Touch: `decodeTouchPoint(b,o)`: `active=(byte0&0x80)===0`, `id=byte0&0x7f`, `x=b1|((b2&0x0f)<<8)`, `y=(b2>>4)|(b3<<4)`. Fields `touch0`/`touch1` raw hex + dotted `.active/.id/.x/.y`; controls `touch.{0,1}.{active,id,x,y}` (active/id/x/y all numbers). Valid panel 0..1919 × 0..1079; no 0..1 normalization inside decoder.
+- Battery: `status0` low nibble capacity 0..10, high nibble state; `dualSenseBatteryKernel` → discharging/charging `min(cap*10+5,100)`, full(0x2) 100, 0xa/0xb not-charging 0, other unknown 0. `dualSenseBatteryDs4Windows(status0,status1)` → `{percent: min((s0&0xf)*100/8,100), full: s0 bit5, charging: s1 bit3}`. Dotted: `status0.capacity/charging_state/charging_state_name/battery_kernel/battery_ds4windows`, `status1.headphone/mic/mic_muted/charging_community/high_bits_unknown`. Controls: `status.battery` (kernel percent), `status.charging` (**state nibble 0/1/2, not boolean**), `status.headphone/mic/mic_muted` (0/1).
+- Timestamps: `sensor_timestamp` u32le at 3 MHz (1/3 µs), also `DecodedReport.sensorTimestamp`; dotted `sensor_timestamp.us = ts/3`, `timer2.ticks_after_sensor_timestamp = (timer2 - ts) >>> 0`. `seq_number` (u8, offset 6) also top-level `DecodedReport.seqNumber`; `packet_sequence` u32le (community).
+- BT 0x31 extras: `bt_header`, `bt_header.seq_nibble = h>>4`, `bt_header.low_nibble = h&0xf`, `bt_header.audio_variant_community = bit(h,1)`; `crc32`, `crc32.computed`, `crc32.ok`; `bt_extra_9`; top-level `crcOk`. If `audio_variant_community` true: returns early with `controls={}` and `fields.audio_frame` = hex(data[1..72]).
+- BT simple 0x01: fields from SIMPLE + button dotted bits + `buttons2.high_bits_unknown`; controls 24 keys (no mute/edge/touch/battery); no `seqNumber`/`sensorTimestamp`. `decodeSimple` generic for DS4 simple too.
+
+### MEASURED runs
+- `bun probe.ts` (imports `dualsense.ts`, `crc32.ts`, `descriptor.ts` directly): exports list; fixture total `1950` lines `failed=0`.
+- `rest.hex` line1: `seq_number=247`, `packet_sequence=727141895`, gyro `[3,-6,3]`, accel `[-37,7995,1368]`, `sensor_timestamp=1549955448`, `timer2=1549962621`, `timer2.ticks_after_sensor_timestamp=7173`, `status0=0x29` (capacity 9, state 2 full → kernel `{percent:100,status:"full"}`; ds4windows `{percent:100,full:true,charging:true}`), `r2_trigger_status=0x09`, `l2_trigger_status=0x09`, `reserved4=eea89580a0f5d3e5`; calibrated gyro x `0.18315432447710572`, accel y `0.9825117299372372`. Rest window mean (50 frames): gyro kernel `[0.156,-0.322,0.193]` °/s, accel `[-0.0047,0.9828,0.1707]` g, ts span 588789 ticks, seq 247→40 (wrap), ≈250 Hz.
+- Fixture spot checks: `r2-half.hex` `right_trigger=128`, `trigger.r2.value=0.5019607843137255`; `left-stick-up.hex` `axis.ly=-1`; `stick-up-right.hex` `axis.lx=1, axis.ly=-1`; `dpad-up-right.hex` `dpad.up=1,dpad.right=1`; `cross-pressed.hex` `face.bottom=1`; `touch-two.hex` t0 `{a:1,id:3,x:100,y:200}` t1 `{a:1,id:7,x:1800,y:1000}`; `touch-id-127.hex` id 127 @100,200; `touch-bottom-right.hex` t1 id7 @1919,1079; `touch-stale-slot.hex` t1 inactive `{id:9,x:1200,y:800}`; `touch-window-change.hex` t0 id3, t1 inactive, counter 128.
+- BT 0x31 synthetic: `{"decoder":"dualsense-bt-0x31","transport":"bt","crcOk":true,"bt_extra_9":"010203040506070809","seqNumber":247,"ts":1549955448,"controlsEqUsb":true}`; corrupt byte10 → `crcOk:false`; audio header 0x12 → `{"audio":true,"crcOk":true,"controls":{},"audio_frame_len":72}`; 78B payload → `trailing:"aa"`, crcOk true; 76B → null; reportId 0x32 → null.
+- BT simple payload `7d7e8382280001ff00`: decoder `dualsense-bt-simple-0x01`, cross+PS+left trigger; 10B payload adds `trailing:"ab"`; 9B prefix of USB rest payload → decoder `dualsense-bt-simple-0x01` (transport bt, 24 controls).
+- Routing: `decodeSonyReport(0x054c,0x0ce6,0x01,payload)` → `dualsense-usb-0x01`; PID `0x0df2` → model `dualsense-edge`, `buttons2.edge_bits_reported_by_kernel=true`; `0x09cc` → `ds4-usb-0x01`; wrong vendor → null; `reportId=0x02` → null; 8B payload → null; **62B payload + reportId 0x01 → decoder `dualsense-bt-simple-0x01`** (fallback, not null).
+- Helpers: `normalizeStick([0,127,128,255])=[-1,-0.0078125,0,1]`; `hatToDpad(0..7,8..15)` as source; `dualSenseBatteryKernel(0x05)=55 discharging`, `(0x15)=55 charging`, `(0x29)=100 full`, `(0xa5/0xb5)=0 not-charging`, `(0xf5/0x35)=0 unknown`; `encodeTouchPoint({active:true,id:127,x:1919,y:1079})=7f7f7743`; touch round-trip exact; `controllerModelFor` maps all 5 PIDs.
+
+## Implications for bettermux
+- **Import directly** `src/capture/hid/dualsense.ts` (and `crc32.ts`) or copy these pure modules; do **not** rely on `src/capture/hid/index.ts` while `src/core/schema.ts` is zeroed. If vendoring, keep `import type { Json }` type-only (erased) or replace with local JSON type.
+- Consume `decodeSonyReport(0x054c, pid, reportId, payload_without_report_id, calibration?)`; strip the wire report-id byte first (64B USB → 63B payload, 78B BT → 77B, 10B BT simple → 9B). Reject `crcOk === false` on BT 0x31. Skip `dualsense-bt-simple-0x01` (no IMU/touch/battery) or treat as button-only.
+- Guard against the `0x01` length fallback: enforce exact wire framing (64/78/10 bytes and report id 0x01/0x31/0x01) before calling decoder, because 9..62-byte 0x01 payloads silently decode as BT simple.
+- Calibration workflow: read feature report `0x05` (41B with id or 40B without), parse with `parseDualSenseCalibration`, pass into decode or call `calibrateImu` yourself; prefer `gyroKernelDps` + `accelG` for spatial/tmux actions (matches kernel hid-playstation; SDL gyro differs because it subtracts bias). On BT, reading feature 0x05 also switches simple `0x01` to full `0x31` (rosebutton-agent `session.ts:80`).
+- Key fields for bettermux control bindings: `controls` keys (54 for calibrated USB): `axis.{lx,ly,rx,ry}` (-1..1), `trigger.{l2,r2}` (digital 0/1), `trigger.{l2,r2}.value` (0..1), `face.{bottom,right,left,top}`, `shoulder.{l1,r1}`, `meta.{create,options,ps}`, `stick.{l3,r3}`, `dpad.{up,down,left,right}`, `touchpad.click`, `mute`, `edge.{fn1,fn2,paddle.left,paddle.right}`, `touch.{0,1}.{active,id,x,y}`, `status.battery` (percent), `status.charging` (nibble), `status.headphone/mic/mic_muted`, `imu.{gyro,accel}.{x,y,z}` (raw counts) and `.calibrated` (kernel dps / g).
+- Touch: use `touch.N.active` as the validity gate; normalize x/1920, y/1080 (or 1919/1079 for inclusive edges) at consumer layer; ignore `x/y/id` when inactive (stale data in fixture). `touch_packet_counter` is community confidence.
+- Battery: show both kernel (`status0.battery_kernel`) and DS4Windows (`status0.battery_ds4windows`) or pick kernel; remember `controls["status.charging"]` is state nibble (0/1/2/10/11/15), not boolean; `status1.charging_community` (bit3) is the other interpretation.
+- For BT audio frames (`bt_header` bit1), expect `controls:{}` and use raw `audio_frame`; do not feed as controller state. For Edge PID `0x0df2`, edge bits are kernel-verified; on non-Edge PIDs SDL parses same bits (`edge_bits_reported_by_kernel=false`) — bettermux may accept them regardless but flag provenance.
+- Spatial wiring (`src/capture/hid/spatial.ts` is zeroed in worktree; intact at `git show :src/capture/hid/spatial.ts` and `.tower/worktrees/color-join/`): `calibratedImuSample(rawGyro, rawAccel, calibration, sensorTimestamp)` wraps `calibrateImu` with kernel gyro; `deriveSpatialPose` is relative-only 6-axis (no magnetometer/yaw/position) using 3 MHz timestamps, gravity gate 0.97–1.03 g, max dt 0.05 s. Feed `fields.gyro_*`, `fields.accel_*`, `sensorTimestamp`, calibration from this decoder.
+
+## Open questions
+- Real hardware absent today: BT `0x31` and BT simple `0x01` were validated only with synthetic CRC-consistent frames derived from USB fixtures; no real BT capture to confirm header nibble semantics beyond source/tests.
+- `docs/recon/07-dualsense-reports.md` note: USB golden frame in docs had byte-swapped gyro_y/gyro_z/sensor_timestamp (fixed in tests `PUBLISHED_WIRE` vs `GOLDEN_WIRE`, `dualsense.test.ts:17-30`); trust little-endian layout in code.
+- Feature 0x05 CRC (seed 0xA3) is not verified by decoder; whether bettermux should verify it is undecided.
+- Whether bettermux should bundle these TS modules, re-implement in its target language, or load via Bun sibling path — architecture decision for Main/H lane; `rosebutton-agent/src/pad/rosebutton.ts` already defines the consumer interface shape.

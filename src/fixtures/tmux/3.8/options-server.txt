@@ -1,0 +1,54 @@
+backspace C-?
+buffer-limit 50
+clear-on-attach on
+command-alias[0] split-pane=split-window
+command-alias[1] splitp=split-window
+command-alias[2] "server-info=show-messages -JT"
+command-alias[3] "info=show-messages -JT"
+command-alias[4] "choose-window=choose-tree -w"
+command-alias[5] "choose-session=choose-tree -s"
+codepoint-widths
+copy-command ''
+default-client-command new-session
+default-terminal tmux-256color
+editor true
+escape-time 10
+exit-empty on
+exit-unattached off
+extended-keys off
+extended-keys-format xterm
+focus-events off
+get-clipboard buffer
+history-file ''
+input-buffer-size 1048576
+message-limit 1000
+prefix-timeout 0
+prompt-history-limit 100
+set-clipboard external
+terminal-overrides[0] linux*:AX@
+terminal-features[0] xterm*:clipboard:ccolour:cstyle:focus:title
+terminal-features[1] screen*:title
+terminal-features[2] rxvt*:ignorefkeys
+theme detect
+dark-theme-black "#{?#{e|>=:#{client_colours},256},gray5,black}"
+dark-theme-white "#{?#{e|>=:#{client_colours},256},gray90,white}"
+dark-theme-light-grey "#{?#{e|>=:#{client_colours},256},gray70,white}"
+dark-theme-dark-grey "#{?#{e|>=:#{client_colours},256},gray15,black}"
+dark-theme-green "#{?#{e|>=:#{client_colours},256},yellowgreen,green}"
+dark-theme-yellow "#{?#{e|>=:#{client_colours},256},darkgoldenrod,yellow}"
+dark-theme-red "#{?#{e|>=:#{client_colours},256},indianred,red}"
+dark-theme-blue "#{?#{e|>=:#{client_colours},256},skyblue3,blue}"
+dark-theme-cyan "#{?#{e|>=:#{client_colours},256},cadetblue,cyan}"
+dark-theme-magenta "#{?#{e|>=:#{client_colours},256},mediumpurple,magenta}"
+light-theme-black "#{?#{e|>=:#{client_colours},256},gray10,black}"
+light-theme-white "#{?#{e|>=:#{client_colours},256},gray95,white}"
+light-theme-light-grey "#{?#{e|>=:#{client_colours},256},gray80,white}"
+light-theme-dark-grey "#{?#{e|>=:#{client_colours},256},gray45,black}"
+light-theme-green "#{?#{e|>=:#{client_colours},256},seagreen,green}"
+light-theme-yellow "#{?#{e|>=:#{client_colours},256},darkgoldenrod,yellow}"
+light-theme-red "#{?#{e|>=:#{client_colours},256},indianred4,red}"
+light-theme-blue "#{?#{e|>=:#{client_colours},256},steelblue,blue}"
+light-theme-cyan "#{?#{e|>=:#{client_colours},256},darkcyan,cyan}"
+light-theme-magenta "#{?#{e|>=:#{client_colours},256},purple4,magenta}"
+user-keys
+variation-selector-always-wide on

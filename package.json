@@ -1,0 +1,15 @@
+{
+  "name": "ufotmux",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "bettermux — tmux capability gating (3.4 vs 3.7 cursor support), rosebutton/rosebuttonxxt parsing bootstrap, DualSense spatial actions, and omegag-compatible config emission",
+  "scripts": {
+    "test": "bun test",
+    "cli": "bun bin/bettermux.ts",
+    "verify": "bun scripts/verify-all.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
