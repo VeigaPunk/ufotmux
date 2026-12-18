@@ -90,7 +90,12 @@ export function parseDecrqm12Reply(hex: string): Decrqm12Reply {
   const state = match[1];
   return {
     replied: true,
-    blink: state === "1" ? "blink" : state === "2" ? "steady" : null,
+    blink:
+      state === "1" || state === "3"
+        ? "blink"
+        : state === "2" || state === "4"
+          ? "steady"
+          : null,
     replyHex,
   };
 }
@@ -336,7 +341,7 @@ export function deriveCapabilities(raw: TmuxProbeRaw, dictionary: DictionarySumm
 
   const facetMap: Record<TmuxFacetName, TmuxFacet> = {
     cursor_query: facet(decrqss.replied, decrqssEvidence),
-    decrqm_cursor_blink: facet(decrqm12.replied, decrqmEvidence),
+    decrqm_cursor_blink: facet(decrqm12.replied && decrqm12.blink !== null, decrqmEvidence),
     prompt_cursor_options: facet(
       promptCursorOptions,
       promptCursorOptions

@@ -25,13 +25,18 @@ import { SpatialActionPlanner } from "../src/spatial/plan.ts";
 import { emitOmegaGConfig } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import { evaluateAutoresearchEvidence } from "../src/autoresearch/index.ts";
+import type { TmuxProbeRaw } from "../src/contracts.ts";
 
-const TMP = resolve(REPO_ROOT, "out", "int-tmp");
+const SCRATCH_ROOT = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux";
+const TMP = join(SCRATCH_ROOT, `bmint-${process.pid}`);
+const OUT_TMP = resolve(REPO_ROOT, "out", "int-tmp");
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
+const TMUX_38 = "/usr/bin/tmux";
 
 afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
+  rmSync(OUT_TMP, { recursive: true, force: true });
 });
 
 function runCli(args: string[]) {
@@ -118,24 +123,43 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
   }
 });
 
-describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
+function normalizeEnvSensitiveRaw(raw: TmuxProbeRaw): TmuxProbeRaw {
+  return {
+    ...raw,
+    optionsGlobal: raw.optionsGlobal.replace(/^default-shell .*$/m, "default-shell <env>"),
+    optionsServer: raw.optionsServer.replace(/^editor .*$/m, "editor <env>"),
+  };
+}
+
+describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
   for (const [version, bin, count] of [
     ["3.4", TMUX_34, 260],
     ["3.7", TMUX_37, 275],
+    ["3.8", TMUX_38, 308],
   ] as const) {
     test(`probe + apply on tmux ${version}`, async () => {
       if (!existsSync(bin)) {
         expect(true).toBe(true);
         return;
       }
-      const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `probe-${version}`) });
+      const { raw, cleaned } = await probeTmux(bin, { tempDir: TMP });
       expect(cleaned).toBe(true);
+      const actual = normalizeEnvSensitiveRaw(raw);
+      const fixture = normalizeEnvSensitiveRaw(readFixtureRaw(version));
+      expect(actual.version).toBe(fixture.version);
+      expect(actual.optionsGlobal).toBe(fixture.optionsGlobal);
+      expect(actual.optionsWindow).toBe(fixture.optionsWindow);
+      expect(actual.optionsServer).toBe(fixture.optionsServer);
+      expect(actual.commands).toBe(fixture.commands);
+      expect(actual.listKeys).toBe(fixture.listKeys);
+      expect(actual.decrqssReplyHex).toBe(fixture.decrqssReplyHex);
+      expect(actual.decrqm12ReplyHex).toBe(fixture.decrqm12ReplyHex);
       const dictionary = await parseDictionary(raw);
       const caps = deriveCapabilities(raw, dictionary);
       caps.tmux.bin = bin;
       expect(dictionary.bindings.length).toBe(count);
-      expect(caps.probes.decrqss.replied).toBe(version === "3.7");
-      if (version === "3.7") {
+      expect(caps.probes.decrqss.replied).toBe(version !== "3.4");
+      if (version !== "3.4") {
         expect(caps.probes.decrqss.cursorStyle).toBe(0);
         expect(caps.probes.decrqss.replyHex).toBe("1b5031247220713020711b5c");
         expect(caps.probes.decrqm12.blink).toBe("steady");
@@ -153,7 +177,7 @@ describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
         themeLines: themeLines.lines,
         optionLines: extraOptionLines(options.lines, themeLines.lines),
       });
-      const tmpdir = join(TMP, `apply-${version}`);
+      const tmpdir = join(TMP, `a${version.replace(".", "")}`);
       mkdirSync(tmpdir, { recursive: true });
       const socket = `bmint-${version.replace(".", "")}-${process.pid}`;
       const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
@@ -298,7 +322,7 @@ describe("CLI smoke tests", () => {
     expect(themeRes.status).toBe(0);
     expect(JSON.parse(themeRes.stdout).theme.base.hex6).toBe("#1e90ff");
 
-    mkdirSync(TMP, { recursive: true });
+    mkdirSync(OUT_TMP, { recursive: true });
     const outRel = "out/int-tmp/bettermux-cli.conf";
     const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outRel, "--json"]);
     expect(bootRes.status).toBe(0);
@@ -306,6 +330,15 @@ describe("CLI smoke tests", () => {
     expect(conf).toContain("set -g cursor-style block");
     expect(conf).not.toContain("prompt-cursor-");
     expect(conf).toContain("bind-key -T prefix");
+    const bootPayload = JSON.parse(bootRes.stdout);
+    expect(bootPayload.skipped.map((entry: { name: string }) => entry.name)).toContain("prompt-cursor-style");
+  });
+
+  test("probe text output names tmux once", () => {
+    const result = runCli(["probe", "--fixture", "3.7"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout.startsWith("tmux 3.7: 275 bindings, 0 errors")).toBe(true);
+    expect(result.stdout).not.toContain("tmux tmux");
   });
 
   test("spatial and omegag --json", () => {

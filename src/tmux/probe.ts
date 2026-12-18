@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -27,7 +28,7 @@ type Env = Record<string, string | undefined>;
 const DEFAULT_TIMEOUT_MS = 3000;
 const MAX_TMUX_TMPDIR_BYTES = 90;
 const MAX_SOCKET_PATH_BYTES = 107;
-const CURSOR_POLL_MS = 1500;
+const CURSOR_POLL_MS = 3000;
 
 const CURSOR_SCRIPT = String.raw`import os, select, sys, time, tty
 
@@ -225,20 +226,29 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
     opts.tempDir ?? process.env.BETTERMUX_PROBE_TMPDIR ?? join(process.cwd(), "out", "probe-tmp");
   const tempRoot = resolve(tempRootInput);
 
-  const previewTmpDir = join(tempRoot, `tmux-${randomSuffix()}`);
+  const previewTmpDir = join(tempRoot, `t-${randomSuffix()}`);
   const previewBytes = Buffer.byteLength(previewTmpDir, "utf8");
   if (previewBytes > MAX_TMUX_TMPDIR_BYTES) {
     throw new Error(
       `TMUX_TMPDIR path is ${previewBytes} bytes, exceeding the ${MAX_TMUX_TMPDIR_BYTES}-byte limit: ${previewTmpDir}`,
     );
   }
+  const tempRootExisted = existsSync(tempRoot);
   mkdirSync(tempRoot, { recursive: true });
+  const removeTempRootIfEmpty = () => {
+    if (tempRootExisted) return;
+    try {
+      rmdirSync(tempRoot);
+    } catch {
+      // Another process created entries in tempRoot; leave it alone.
+    }
+  };
 
   let suffix = "";
   let tmuxTmpDir = "";
   for (let attempt = 0; attempt < 16 && tmuxTmpDir === ""; attempt += 1) {
     const candidateSuffix = randomSuffix();
-    const candidateDir = join(tempRoot, `tmux-${candidateSuffix}`);
+    const candidateDir = join(tempRoot, `t-${candidateSuffix}`);
     try {
       mkdirSync(candidateDir);
       suffix = candidateSuffix;
@@ -248,22 +258,27 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
       if (code !== "EEXIST") throw error;
     }
   }
-  if (tmuxTmpDir === "") throw new Error(`Could not create a unique tmux temp dir under ${tempRoot}`);
+  if (tmuxTmpDir === "") {
+    removeTempRootIfEmpty();
+    throw new Error(`Could not create a unique tmux temp dir under ${tempRoot}`);
+  }
   const canonicalTmpDir = realpathSync(tmuxTmpDir);
   const canonicalBytes = Buffer.byteLength(canonicalTmpDir, "utf8");
   if (canonicalBytes > MAX_TMUX_TMPDIR_BYTES) {
     rmSync(tmuxTmpDir, { recursive: true, force: true });
+    removeTempRootIfEmpty();
     throw new Error(
       `TMUX_TMPDIR path is ${canonicalBytes} bytes, exceeding the ${MAX_TMUX_TMPDIR_BYTES}-byte limit: ${canonicalTmpDir}`,
     );
   }
 
-  const socketName = `bm-${suffix}`;
+  const socketName = `b-${suffix}`;
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   const socketPath = join(canonicalTmpDir, `tmux-${uid}`, socketName);
   const socketBytes = Buffer.byteLength(socketPath, "utf8");
   if (socketBytes > MAX_SOCKET_PATH_BYTES) {
     rmSync(tmuxTmpDir, { recursive: true, force: true });
+    removeTempRootIfEmpty();
     throw new Error(
       `tmux socket path is ${socketBytes} bytes, exceeding the ${MAX_SOCKET_PATH_BYTES}-byte limit: ${socketPath}`,
     );
@@ -299,25 +314,28 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
     let cursorStarted = false;
     const scriptPath = join(canonicalTmpDir, "cursor-probe.py");
     const outPath = join(canonicalTmpDir, "cursor-probe.txt");
-    if (pythonAvailable()) {
-      writeFileSync(scriptPath, CURSOR_SCRIPT, "utf8");
-      try {
-        await runTmux(
-          binPath,
-          tmuxArgs(
-            "new-session",
-            "-d",
-            "-s",
-            "bettermux-cursor",
-            `python3 ${shellQuote(scriptPath)} ${shellQuote(outPath)}`,
-          ),
-          env,
-          timeoutMs,
-        );
-        cursorStarted = true;
-      } catch {
-        cursorStarted = false;
-      }
+    if (!pythonAvailable()) {
+      throw new Error("python3 is required to probe tmux cursor protocol replies");
+    }
+    writeFileSync(scriptPath, CURSOR_SCRIPT, "utf8");
+    try {
+      await runTmux(
+        binPath,
+        tmuxArgs(
+          "new-session",
+          "-d",
+          "-s",
+          "bettermux-cursor",
+          `python3 ${shellQuote(scriptPath)} ${shellQuote(outPath)}`,
+        ),
+        env,
+        timeoutMs,
+      );
+      cursorStarted = true;
+    } catch (error) {
+      throw new Error(
+        `cursor probe session failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
 
     const [optionsGlobal, optionsWindow, optionsServer, commands, listKeys] = await Promise.all([
@@ -332,6 +350,7 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
     let decrqm12ReplyHex = "";
     if (cursorStarted) {
       const deadline = Date.now() + CURSOR_POLL_MS;
+      let cursorOutputReady = false;
       while (Date.now() < deadline) {
         if (existsSync(outPath)) {
           const content = readFileSync(outPath, "utf8");
@@ -339,10 +358,14 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
             const lines = content.split(/\r?\n/);
             decrqssReplyHex = (lines[0] ?? "").trim();
             decrqm12ReplyHex = (lines[1] ?? "").trim();
+            cursorOutputReady = true;
             break;
           }
         }
         await sleep(25);
+      }
+      if (!cursorOutputReady) {
+        throw new Error(`cursor probe produced no result within ${CURSOR_POLL_MS}ms`);
       }
     }
 
@@ -368,6 +391,7 @@ export async function probeTmux(binPath: string, opts: ProbeOptions = {}): Promi
       serverPid,
       serverStarted,
     );
+    removeTempRootIfEmpty();
   }
 
   if (raw === undefined) throw new Error("probeTmux failed to collect probe data");

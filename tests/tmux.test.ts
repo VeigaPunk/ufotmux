@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   TMUX_FACET_NAMES,
@@ -23,7 +23,13 @@ type FixtureVersion = "3.4" | "3.7" | "3.8";
 
 const BIN_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const BIN_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
-const SCRATCH_TMP = "/fast/scratch/ufotmux/leads/tmux-core/tmp";
+const HOST_TMUX = "/usr/bin/tmux";
+const SCRATCH_ROOT = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux";
+const SCRATCH_TMP = join(SCRATCH_ROOT, `bmt-${process.pid}`);
+
+afterAll(() => {
+  rmSync(SCRATCH_TMP, { recursive: true, force: true });
+});
 
 const EXPECTED_FACETS: Record<FixtureVersion, Record<string, boolean>> = {
   "3.4": {
@@ -98,14 +104,29 @@ async function fixtureCapabilities(
 }
 
 function liveTempDir(): string {
-  try {
-    mkdirSync(SCRATCH_TMP, { recursive: true });
-    return SCRATCH_TMP;
-  } catch {
-    const fallback = join(process.cwd(), "out", "probe-tmp");
-    mkdirSync(fallback, { recursive: true });
-    return fallback;
-  }
+  mkdirSync(SCRATCH_TMP, { recursive: true });
+  return SCRATCH_TMP;
+}
+
+function normalizeEnvSensitiveRaw(raw: TmuxProbeRaw): TmuxProbeRaw {
+  return {
+    ...raw,
+    optionsGlobal: raw.optionsGlobal.replace(/^default-shell .*$/m, "default-shell <env>"),
+    optionsServer: raw.optionsServer.replace(/^editor .*$/m, "editor <env>"),
+  };
+}
+
+function expectRawMatchesFixture(raw: TmuxProbeRaw, version: FixtureVersion): void {
+  const actual = normalizeEnvSensitiveRaw(raw);
+  const fixture = normalizeEnvSensitiveRaw(readFixtureRaw(version));
+  expect(actual.version).toBe(fixture.version);
+  expect(actual.optionsGlobal).toBe(fixture.optionsGlobal);
+  expect(actual.optionsWindow).toBe(fixture.optionsWindow);
+  expect(actual.optionsServer).toBe(fixture.optionsServer);
+  expect(actual.commands).toBe(fixture.commands);
+  expect(actual.listKeys).toBe(fixture.listKeys);
+  expect(actual.decrqssReplyHex).toBe(fixture.decrqssReplyHex);
+  expect(actual.decrqm12ReplyHex).toBe(fixture.decrqm12ReplyHex);
 }
 
 function emittedOptionNames(lines: string[]): string[] {
@@ -186,6 +207,8 @@ describe("cursor protocol replies", () => {
       blink: null,
       replyHex: "1b5b3f31323b302479",
     });
+    expect(parseDecrqm12Reply("1b5b3f31323b332479").blink).toBe("blink");
+    expect(parseDecrqm12Reply("1b5b3f31323b342479").blink).toBe("steady");
   });
 });
 
@@ -273,6 +296,18 @@ describe("fixture capabilities", () => {
     expect(c38.options.server).toContain("theme");
     expect(c38.options.server).toContain("dark-theme-black");
     expect(parseShowOptions(readFixtureRaw("3.8").optionsGlobal)["prompt-cursor-colour"]).toBe("");
+
+    const unknownModeRaw: TmuxProbeRaw = {
+      ...readFixtureRaw("3.7"),
+      decrqm12ReplyHex: "1b5b3f31323b302479",
+    };
+    const unknownMode = deriveCapabilities(unknownModeRaw, (await fixtureCapabilities("3.7")).dict);
+    expect(unknownMode.probes.decrqm12).toEqual({
+      replied: true,
+      blink: null,
+      replyHex: "1b5b3f31323b302479",
+    });
+    expect(unknownMode.facets.decrqm_cursor_blink.supported).toBe(false);
   });
 
   test("move_table also derives from list-keys when dictionary lacks the table", async () => {
@@ -451,9 +486,10 @@ describe("live probe", () => {
 
   test.skipIf(!existsSync(BIN_34))("tmux 3.4 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const before = readdirSync(tempDir);
     const { raw, cleaned } = await probeTmux(BIN_34, { tempDir });
     expect(cleaned).toBe(true);
+    expectRawMatchesFixture(raw, "3.4");
     expect(raw.version).toBe("tmux 3.4");
     expect(raw.decrqssReplyHex).toBe("");
     expect(raw.decrqm12ReplyHex).toBe("");
@@ -470,15 +506,16 @@ describe("live probe", () => {
     expect(caps.facets.move_table.supported).toBe(false);
     expect(caps.facets.theme_colors.supported).toBe(false);
     expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const after = readdirSync(tempDir);
     expect(after).toEqual(before);
   });
 
   test.skipIf(!existsSync(BIN_37))("tmux 3.7 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const before = readdirSync(tempDir);
     const { raw, cleaned } = await probeTmux(BIN_37, { tempDir });
     expect(cleaned).toBe(true);
+    expectRawMatchesFixture(raw, "3.7");
     expect(raw.version).toBe("tmux 3.7");
     expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
     expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
@@ -507,7 +544,33 @@ describe("live probe", () => {
     expect(caps.facets.extended_keys_format.supported).toBe(true);
     expect(caps.facets.theme_colors.supported).toBe(false);
     expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const after = readdirSync(tempDir);
+    expect(after).toEqual(before);
+  });
+
+  test.skipIf(!existsSync(HOST_TMUX))("tmux 3.8 host isolated probe", async () => {
+    const tempDir = liveTempDir();
+    const before = readdirSync(tempDir);
+    const { raw, cleaned } = await probeTmux(HOST_TMUX, { tempDir });
+    expect(cleaned).toBe(true);
+    expectRawMatchesFixture(raw, "3.8");
+    expect(raw.version).toBe("tmux 3.8");
+    expect(raw.decrqssReplyHex).toBe("1b5031247220713020711b5c");
+    expect(raw.decrqm12ReplyHex).toBe("1b5b3f31323b322479");
+    const dict = await parseDictionary(raw);
+    expect(dict.bindings.length).toBe(308);
+    expect(dict.tables).toEqual(EXPECTED_DICTIONARY["3.8"].tables);
+    expect(dict.bindingErrors).toBe(0);
+    const caps = deriveCapabilities(raw, dict);
+    expect(caps.probes.decrqss.cursorStyle).toBe(0);
+    expect(caps.probes.decrqm12.blink).toBe("steady");
+    expect(caps.facets.prompt_cursor_options.supported).toBe(true);
+    expect(caps.facets.prompt_command_cursor_colour.supported).toBe(true);
+    expect(caps.facets.floating_panes.supported).toBe(true);
+    expect(caps.facets.copy_mode_line_numbers.supported).toBe(true);
+    expect(caps.facets.move_table.supported).toBe(true);
+    expect(caps.facets.mouse_default_on.supported).toBe(true);
+    const after = readdirSync(tempDir);
     expect(after).toEqual(before);
   });
 });
