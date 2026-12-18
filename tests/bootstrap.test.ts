@@ -4,8 +4,33 @@ import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { TMUX_FACET_NAMES } from "../src/contracts.ts";
-import type { BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
+import type { BindingPlan, BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
+import { parseDictionary, readFixtureRaw } from "../src/tmux/index.ts";
 import { applyConfigToServer, normalizeBindingKey, planBindings, renderConfig } from "../src/bootstrap/index.ts";
+
+type FixtureVersion = "3.4" | "3.7" | "3.8";
+const FIXTURE_VERSIONS: readonly FixtureVersion[] = ["3.4", "3.7", "3.8"];
+const FIXTURE_BINDING_COUNTS: Record<FixtureVersion, number> = { "3.4": 260, "3.7": 275, "3.8": 308 };
+const fixtureDictionaryCache = new Map<FixtureVersion, Promise<DictionarySummary>>();
+
+function fixtureDictionary(version: FixtureVersion): Promise<DictionarySummary> {
+  let cached = fixtureDictionaryCache.get(version);
+  if (cached === undefined) {
+    cached = parseDictionary(readFixtureRaw(version));
+    fixtureDictionaryCache.set(version, cached);
+  }
+  return cached;
+}
+
+function prefixLine(plan: BindingPlan): string | undefined {
+  return plan.lines.find((line) => line.startsWith("bind-key -T prefix "));
+}
+
+function prefixLineToken(line: string): string {
+  const start = "bind-key -T prefix ".length;
+  const end = line.lastIndexOf(" switch-client -T ");
+  return line.slice(start, end);
+}
 
 const SCRATCH_ROOT = "/fast/scratch/ufotmux/leads/bootstrap/tmp";
 const LIVE_BINS = [
@@ -123,6 +148,68 @@ describe("normalizeBindingKey", () => {
     expect(normalizeBindingKey("b")).toBe("b");
     expect(normalizeBindingKey("  b  ")).toBe("b");
   });
+
+  test("accepts lowercase modifiers and folds duplicates while preserving base case", () => {
+    expect(normalizeBindingKey("c-b")).toBe("C-b");
+    expect(normalizeBindingKey("c-B")).toBe("C-B");
+    expect(normalizeBindingKey("m-c-b")).toBe("C-M-b");
+    expect(normalizeBindingKey("s-c-b")).toBe("C-S-b");
+    expect(normalizeBindingKey("s-m-c-b")).toBe("C-M-S-b");
+    expect(normalizeBindingKey("c-c-b")).toBe("C-b");
+    expect(normalizeBindingKey("M-M-b")).toBe("M-b");
+    expect(normalizeBindingKey("S-S-b")).toBe("S-b");
+  });
+
+  test("folds caret notation into canonical control keys", () => {
+    expect(normalizeBindingKey("^b")).toBe("C-b");
+    expect(normalizeBindingKey("^B")).toBe("C-b");
+    expect(normalizeBindingKey("^C-b")).toBe("C-b");
+    expect(normalizeBindingKey("^c-b")).toBe("C-b");
+    expect(normalizeBindingKey("^M-b")).toBe("C-M-b");
+    expect(normalizeBindingKey("^@")).toBe("C-@");
+    expect(normalizeBindingKey("^[")).toBe("C-[");
+    expect(normalizeBindingKey("^?")).toBe("C-?");
+    expect(normalizeBindingKey("^")).toBe("^");
+  });
+
+  test("decodes config escapes and distinguishes quoted/escaped space from raw 0x20", () => {
+    expect(normalizeBindingKey("\\;")).toBe(";");
+    expect(normalizeBindingKey("\\{")).toBe("{");
+    expect(normalizeBindingKey("\\~")).toBe("~");
+    expect(normalizeBindingKey("\\#")).toBe("#");
+    expect(normalizeBindingKey('\\"')).toBe('"');
+    expect(normalizeBindingKey("\\\\")).toBe("\\");
+    expect(normalizeBindingKey("\\")).toBe("\\");
+    expect(normalizeBindingKey("\\142")).toBe("b");
+    expect(normalizeBindingKey("\\u0062")).toBe("b");
+    expect(normalizeBindingKey("\\U00000062")).toBe("b");
+    expect(normalizeBindingKey("\\\\142")).toBe("\\142");
+
+    expect(normalizeBindingKey('" "')).toBe("Space");
+    expect(normalizeBindingKey("' '")).toBe("Space");
+    expect(normalizeBindingKey("\\ ")).toBe("Space");
+    expect(normalizeBindingKey('"\\ "')).toBe("Space");
+    expect(normalizeBindingKey("\\040")).toBe("Space");
+    expect(normalizeBindingKey("Space")).toBe("Space");
+    expect(normalizeBindingKey("0x20")).toBe("0x20");
+    expect(normalizeBindingKey(" ")).not.toBe("Space");
+    expect(normalizeBindingKey(" ")).toBe("");
+    expect(normalizeBindingKey('""')).toBe("");
+  });
+
+  test("matches canonicalKey for every fixture binding across tmux 3.4/3.7/3.8", async () => {
+    let total = 0;
+    for (const version of FIXTURE_VERSIONS) {
+      const dictionary = await fixtureDictionary(version);
+      expect(dictionary.bindings.length).toBe(FIXTURE_BINDING_COUNTS[version]);
+      const mismatches = dictionary.bindings.filter(
+        (binding) => normalizeBindingKey(binding.key) !== binding.canonicalKey,
+      );
+      expect(mismatches).toEqual([]);
+      total += dictionary.bindings.length;
+    }
+    expect(total).toBe(843);
+  });
 });
 
 describe("planBindings", () => {
@@ -210,19 +297,178 @@ describe("planBindings", () => {
     expect(plan.lines.some((line) => line.includes("bind-key -T bettermux c "))).toBe(false);
   });
 
-  test("quotes keys containing tmux config metacharacters", () => {
+  test("escapes keys containing tmux config metacharacters with backslashes", () => {
     const plan = planBindings(makeDictionary([]), {
       entryKey: ";",
       bindings: [
         { key: ";", command: "display-message semi" },
         { key: "#", command: "display-message hash" },
+        { key: "\\142", command: "display-message b" },
+        { key: "~", command: "display-message tilde" },
+        { key: "\\", command: "display-message slash" },
+        { key: '" "', command: "display-message space" },
       ],
     });
     expect(plan.entryKey).toBe(";");
     expect(plan.conflicts).toEqual([]);
-    expect(plan.lines).toContain('bind-key -T bettermux ";" "display-message semi"');
-    expect(plan.lines).toContain('bind-key -T bettermux "#" "display-message hash"');
-    expect(plan.lines).toContain('bind-key -T prefix ";" switch-client -T bettermux');
+    expect(plan.lines).toContain('bind-key -T bettermux \\; "display-message semi"');
+    expect(plan.lines).toContain('bind-key -T bettermux \\# "display-message hash"');
+    expect(plan.lines).toContain('bind-key -T bettermux b "display-message b"');
+    expect(plan.lines).toContain('bind-key -T bettermux \\~ "display-message tilde"');
+    expect(plan.lines).toContain('bind-key -T bettermux \\\\ "display-message slash"');
+    expect(plan.lines).toContain('bind-key -T bettermux Space "display-message space"');
+    expect(plan.lines).toContain("bind-key -T prefix \\; switch-client -T bettermux");
+    expect(plan.lines.some((line) => line.includes('""'))).toBe(false);
+  });
+
+  test("matches the same default plan against real tmux 3.4/3.7/3.8 fixtures", async () => {
+    const defaultLines: string[][] = [];
+    for (const version of FIXTURE_VERSIONS) {
+      const dictionary = await fixtureDictionary(version);
+      const plan = planBindings(dictionary);
+      expect(plan.entryKey).toBe("b");
+      expect(plan.tableName).toBe("bettermux");
+      expect(plan.conflicts).toEqual([]);
+      expect(plan.skipped).toEqual([]);
+      const tableLines = plan.lines.filter((line) => line.startsWith("bind-key -T bettermux "));
+      expect(tableLines.length).toBe(11);
+      expect(plan.lines).toContain("bind-key -T bettermux \\[ copy-mode");
+      expect(prefixLine(plan)).toBe("bind-key -T prefix b switch-client -T bettermux");
+      expect(plan.lines.length).toBe(14);
+      defaultLines.push(plan.lines);
+    }
+    expect(defaultLines[1]).toEqual(defaultLines[0]);
+    expect(defaultLines[2]).toEqual(defaultLines[0]);
+  });
+
+  test("resolves requested entry keys and conflicts against real fixtures", async () => {
+    for (const version of FIXTURE_VERSIONS) {
+      const dictionary = await fixtureDictionary(version);
+
+      const gPlan = planBindings(dictionary, { entryKey: "g" });
+      if (version === "3.8") {
+        expect(gPlan.entryKey).toBe("b");
+        expect(gPlan.conflicts).toEqual([{ key: "g", command: "switch-client -T move" }]);
+      } else {
+        expect(gPlan.entryKey).toBe("g");
+        expect(gPlan.conflicts).toEqual([]);
+      }
+      expect(prefixLine(gPlan)).toBe(`bind-key -T prefix ${gPlan.entryKey} switch-client -T bettermux`);
+
+      const cPlan = planBindings(dictionary, { entryKey: "c" });
+      expect(cPlan.entryKey).toBe("b");
+      expect(cPlan.conflicts).toEqual([{ key: "c", command: "new-window" }]);
+
+      const spacePlan = planBindings(dictionary, { entryKey: '" "' });
+      expect(spacePlan.entryKey).toBe("b");
+      expect(spacePlan.conflicts).toEqual([{ key: "Space", command: "next-layout" }]);
+      expect(prefixLine(spacePlan)).toBe("bind-key -T prefix b switch-client -T bettermux");
+      expect(spacePlan.lines.some((line) => line.startsWith('bind-key -T prefix ""'))).toBe(false);
+
+      for (const requested of ["c-b", "^b"]) {
+        const ctrlPlan = planBindings(dictionary, { entryKey: requested });
+        expect(ctrlPlan.entryKey).toBe("b");
+        expect(ctrlPlan.conflicts).toEqual([{ key: "C-b", command: "send-prefix" }]);
+      }
+
+      const semiPlan = planBindings(dictionary, { entryKey: "\\;" });
+      expect(semiPlan.entryKey).toBe("b");
+      expect(semiPlan.conflicts).toEqual([{ key: ";", command: "last-pane" }]);
+
+      const octalBPlan = planBindings(dictionary, { entryKey: "\\142" });
+      expect(octalBPlan.entryKey).toBe("b");
+      expect(octalBPlan.conflicts).toEqual([]);
+    }
+  });
+
+  test("normalizes requested m-c-b, octal and raw 0x20 keys against synthetic dictionaries", () => {
+    const ctrlMeta = makeDictionary([
+      { table: "prefix", key: "M-C-b", canonicalKey: "C-M-b", command: "existing", repeat: false },
+    ]);
+    const metaPlan = planBindings(ctrlMeta, { entryKey: "m-c-b" });
+    expect(metaPlan.entryKey).toBe("b");
+    expect(metaPlan.conflicts).toEqual([{ key: "C-M-b", command: "existing" }]);
+
+    const bOccupied = makeDictionary([prefixBinding("b", "new-window")]);
+    const octalPlan = planBindings(bOccupied, { entryKey: "\\142" });
+    expect(octalPlan.entryKey).toBe("a");
+    expect(octalPlan.conflicts).toEqual([{ key: "b", command: "new-window" }]);
+
+    const unicodeSpace = makeDictionary([
+      { table: "prefix", key: " ", canonicalKey: "0x20", command: "unicode-space", repeat: false },
+    ]);
+    const quotedSpace = planBindings(unicodeSpace, { entryKey: '" "' });
+    expect(quotedSpace.entryKey).toBe("Space");
+    expect(quotedSpace.conflicts).toEqual([]);
+    const hexSpace = planBindings(unicodeSpace, { entryKey: "0x20" });
+    expect(hexSpace.entryKey).toBe("b");
+    expect(hexSpace.conflicts).toEqual([{ key: "0x20", command: "unicode-space" }]);
+  });
+
+  test("falls back cleanly when a requested entry key normalizes to empty", () => {
+    for (const entryKey of ['""', " "]) {
+      const plan = planBindings(makeDictionary([]), { entryKey });
+      expect(plan.entryKey).toBe("b");
+      expect(plan.conflicts).toEqual([]);
+      expect(plan.skipped).toEqual([]);
+      expect(prefixLine(plan)).toBe("bind-key -T prefix b switch-client -T bettermux");
+      expect(plan.lines.some((line) => line.startsWith('bind-key -T prefix ""'))).toBe(false);
+    }
+
+    const blocked = planBindings(
+      makeDictionary(ENTRY_CANDIDATES.map((key) => prefixBinding(key))),
+      { entryKey: '""' },
+    );
+    expect(blocked.entryKey).toBe("");
+    expect(prefixLine(blocked)).toBeUndefined();
+    expect(blocked.skipped).toEqual([
+      { key: "entryKey", reason: "no free prefix-table candidate key available" },
+    ]);
+  });
+
+  test("emits tmux-valid escaped tokens for edge entry keys", async () => {
+    const expectedOnEmpty: [string, string][] = [
+      ["\\", "\\\\"],
+      ["\\;", "\\;"],
+      ["~", "\\~"],
+      ["{", "\\{"],
+      ["}", "\\}"],
+      ['" "', "Space"],
+      ["c-b", "C-b"],
+      ["^b", "C-b"],
+      ["\\142", "b"],
+    ];
+    const assertLexicalToken = (token: string | undefined) => {
+      expect(token).toBeDefined();
+      expect(token).not.toBe("");
+      expect(token).not.toBe('""');
+      expect(token!.startsWith(" ")).toBe(false);
+      expect(token!.endsWith(" ")).toBe(false);
+      let trailing = 0;
+      for (let i = token!.length - 1; i >= 0 && token![i] === "\\"; i -= 1) trailing += 1;
+      expect(trailing % 2).toBe(0);
+    };
+
+    const emptyDictionary = makeDictionary([]);
+    for (const [entryKey, expectedToken] of expectedOnEmpty) {
+      const plan = planBindings(emptyDictionary, { entryKey });
+      expect(plan.entryKey).toBe(normalizeBindingKey(entryKey));
+      expect(plan.conflicts).toEqual([]);
+      const line = prefixLine(plan);
+      expect(line).toBe(`bind-key -T prefix ${expectedToken} switch-client -T bettermux`);
+      assertLexicalToken(line === undefined ? undefined : prefixLineToken(line));
+    }
+
+    for (const version of FIXTURE_VERSIONS) {
+      const dictionary = await fixtureDictionary(version);
+      for (const [entryKey] of expectedOnEmpty) {
+        const plan = planBindings(dictionary, { entryKey });
+        const line = prefixLine(plan);
+        expect(line).toBeDefined();
+        assertLexicalToken(prefixLineToken(line!));
+        expect(plan.lines.some((candidate) => /^bind-key\s+(?:-r\s+)?-T\s+\S+\s+\s/.test(candidate))).toBe(false);
+      }
+    }
   });
 
   test("falls back safely for reserved or invalid table names", () => {
