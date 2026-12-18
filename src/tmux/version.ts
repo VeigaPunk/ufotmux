@@ -23,6 +23,21 @@ export function parseTmuxVersion(raw: string): TmuxVersion {
 }
 
 /**
+ * Human-readable tmux version label (e.g. "3.7" or "3.8.2") used in emitted
+ * config comments and skip reasons. Missing versions yield "unknown"; raw
+ * spaces and a leading `tmux ` prefix are stripped before falling back to the
+ * numeric fields.
+ */
+export function tmuxVersionLabel(version: TmuxVersion | undefined): string {
+  if (version === undefined) return "unknown";
+  const raw = typeof version.raw === "string" ? version.raw.trim() : "";
+  if (raw !== "") return raw.replace(/^tmux\s+/i, "");
+  const parts = [version.major, version.minor];
+  if (version.patch !== 0) parts.push(version.patch);
+  return parts.join(".");
+}
+
+/**
  * Compare two tmux versions like a sort comparator (<0, 0, >0).
  * Accepts parsed versions or raw version strings.
  */
