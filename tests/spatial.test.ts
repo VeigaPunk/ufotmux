@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SpatialSnapshot } from "../src/contracts.ts";
 import { loadSibling } from "../src/paths.ts";
 import {
   DIRECTIONS,
+  type DecodedReportInfo,
   type Direction,
+  type ImuCalibration,
   SNAPSHOT_BUTTON_CONTROLS,
   STICK_DEADZONE,
   clampWindow,
@@ -14,6 +16,7 @@ import {
   dpadDirection,
   formatSpatialText,
   hatToDpad,
+  imuSampleFromReport,
   loadFixtureDir,
   navDirection,
   normalizeStick,
@@ -54,6 +57,31 @@ interface CrcModule {
   crc32Seeded(seed: number, ...chunks: Uint8Array[]): number;
 }
 
+interface RosebuttonDualSenseModule {
+  decodeSonyReport(
+    vendorId: number,
+    productId: number,
+    reportId: number,
+    data: Uint8Array,
+    calibration?: ImuCalibration,
+  ): {
+    decoder: string;
+    model?: string;
+    transport: "usb" | "bt";
+    fields: Record<string, unknown>;
+    controls: Record<string, number>;
+    seqNumber?: number;
+    sensorTimestamp?: number;
+    crcOk?: boolean;
+  } | null;
+  parseDualSenseCalibration(feature: Uint8Array): ImuCalibration | null;
+  calibrateImu(
+    gyro: readonly [number, number, number],
+    accel: readonly [number, number, number],
+    calibration: ImuCalibration,
+  ): { gyroKernelDps: [number, number, number]; accelG: [number, number, number] };
+}
+
 async function buildBtWire(headerByte: number, usbPayload: Uint8Array, extra: Uint8Array): Promise<Uint8Array> {
   const crc = await loadSibling<CrcModule>("rosebutton", "src/capture/hid/crc32.ts");
   const withoutCrc = new Uint8Array(1 + 63 + 9);
@@ -89,11 +117,26 @@ describe("calibration", () => {
   });
 
   test("returns null for missing, malformed or wrongly framed calibration hex", () => {
+    expect(CALIBRATION_HEX).toHaveLength(82);
     expect(parseCalibration("")).toBeNull();
     expect(parseCalibration("# only a comment\n")).toBeNull();
     expect(parseCalibration("zz")).toBeNull();
-    expect(parseCalibration(CALIBRATION_HEX.slice(0, 40))).toBeNull();
-    expect(parseCalibration(`00${CALIBRATION_HEX.slice(2)}`)).toBeNull();
+    expect(parseCalibration(CALIBRATION_HEX.slice(0, 40))).toBeNull(); // 20 bytes (hex cut, not a byte boundary)
+    expect(parseCalibration(CALIBRATION_HEX.slice(0, 78))).toBeNull(); // 39 bytes
+    expect(parseCalibration(`${CALIBRATION_HEX}00`)).toBeNull(); // 42 bytes
+    expect(parseCalibration(`${CALIBRATION_HEX}0`)).toBeNull(); // odd hex digits
+    expect(parseCalibration(`00${CALIBRATION_HEX.slice(2)}`)).toBeNull(); // 41 bytes with wrong leading id
+  });
+
+  test("treats a 40-byte calibration whose first byte is 0x05 as a no-id buffer", async () => {
+    const start05 = `05${CALIBRATION_HEX.slice(4)}`;
+    expect(start05).toHaveLength(80);
+    const parsed = parseCalibration(start05);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.gyroPitchBias).toBe(5);
+    expect(parsed).not.toEqual(parseCalibration(CALIBRATION_HEX));
+    const rosebutton = await loadSibling<RosebuttonDualSenseModule>("rosebutton", "src/capture/hid/dualsense.ts");
+    expect(parsed).toEqual(rosebutton.parseDualSenseCalibration(bytesOfHex(start05)));
   });
 });
 
@@ -126,6 +169,40 @@ describe("decoding hex lines", () => {
     await expect(decodeReportsFromHexLines([REST_LINE.slice(0, 126)])).rejects.toThrow(/line 1.*63 bytes/i);
     await expect(decodeReportsFromHexLines([REST_LINE.slice(0, 18)])).rejects.toThrow(/line 1.*9 bytes/i);
     await expect(decodeReportsFromHexLines([REST_LINE.slice(0, 128) + "00"])).rejects.toThrow(/line 1.*65 bytes/i);
+  });
+
+  test("distinguishes odd-length hex from non-hex characters", async () => {
+    await expect(decodeReportsFromHexLines(["0"])).rejects.toThrow(/line 1: invalid hex.*odd number of hex digits/i);
+    await expect(decodeReportsFromHexLines(["001"])).rejects.toThrow(/line 1: invalid hex.*odd number of hex digits/i);
+    await expect(decodeReportsFromHexLines(["zz"])).rejects.toThrow(/line 1: invalid hex.*non-hex/i);
+    await expect(decodeReportsFromHexLines(["# header", "01zz"])).rejects.toThrow(/line 2: invalid hex.*non-hex/i);
+  });
+
+  test("rejects calibration objects with missing or non-finite fields instead of yielding NaN controls", async () => {
+    const calibration = parseCalibration(CALIBRATION_HEX)!;
+    const keys = Object.keys(calibration) as Array<keyof ImuCalibration>;
+    expect(keys).toHaveLength(17);
+    await expect(decodeReportsFromHexLines([REST_LINE], { calibration: {} })).rejects.toThrow(
+      /DualSense IMU calibration.*gyroPitchBias.*finite number/i,
+    );
+    await expect(decodeReportsFromHexLines([REST_LINE], { calibration: [] })).rejects.toThrow(/calibration.*finite number/i);
+    await expect(decodeReportsFromHexLines([REST_LINE], { calibration: 42 })).rejects.toThrow(/object or hex string/i);
+    for (const key of keys) {
+      const missing: Record<string, unknown> = { ...calibration };
+      delete missing[key];
+      await expect(decodeReportsFromHexLines([REST_LINE], { calibration: missing })).rejects.toThrow(
+        new RegExp(`"${key}".*finite number`),
+      );
+      for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "0"]) {
+        await expect(
+          decodeReportsFromHexLines([REST_LINE], { calibration: { ...calibration, [key]: bad } }),
+        ).rejects.toThrow(new RegExp(`"${key}".*finite number`));
+      }
+    }
+    const [fromObject] = await decodeReportsFromHexLines([REST_LINE], { calibration });
+    const [fromHex] = await decodeReportsFromHexLines([REST_LINE], { calibration: CALIBRATION_HEX });
+    expect(fromHex!.controls).toEqual(fromObject!.controls);
+    expect(fromObject!.controls["imu.accel.y.calibrated"]).toBeCloseTo(0.9825117299372372, 9);
   });
 
   test("rejects report ids that do not match the frame length", async () => {
@@ -189,6 +266,93 @@ describe("decoding hex lines", () => {
     for (const released of [8, 9, 15, 0x18]) {
       expect(hatToDpad(released)).toEqual({ up: false, down: false, left: false, right: false });
     }
+  });
+
+  test("hatToDpad sweeps all 16 hat values and masks wider input to four bits", () => {
+    const released = { up: false, down: false, left: false, right: false };
+    const expected = [
+      { up: true, down: false, left: false, right: false },
+      { up: true, down: false, left: false, right: true },
+      { up: false, down: false, left: false, right: true },
+      { up: false, down: true, left: false, right: true },
+      { up: false, down: true, left: false, right: false },
+      { up: false, down: true, left: true, right: false },
+      { up: false, down: false, left: true, right: false },
+      { up: true, down: false, left: true, right: false },
+    ];
+    for (let hat = 0; hat <= 15; hat++) {
+      expect(hatToDpad(hat)).toEqual(hat <= 7 ? expected[hat]! : released);
+    }
+    expect(hatToDpad(16)).toEqual(expected[0]!);
+    expect(hatToDpad(23)).toEqual(expected[7]!);
+    expect(hatToDpad(0x18)).toEqual(released);
+    expect(hatToDpad(0x27)).toEqual(expected[7]!);
+  });
+
+  test("decodes fixture controls for r2-half, cross-pressed, sticks and d-pad", async () => {
+    const calibration = parseCalibration(CALIBRATION_HEX)!;
+    const firstReport = async (name: string): Promise<DecodedReportInfo> => {
+      const reports = await decodeReportsFromHexLines(fixtureLines(name), { calibration });
+      expect(reports).toHaveLength(50);
+      return reports[0]!;
+    };
+
+    const r2Half = await firstReport("r2-half");
+    expect(r2Half.fields.right_trigger).toBe(128);
+    expect(r2Half.controls["trigger.r2.value"]).toBeCloseTo(0.5019607843137255, 12);
+    expect(r2Half.controls["trigger.r2"]).toBe(0);
+
+    const cross = await firstReport("cross-pressed");
+    expect(cross.fields["buttons0.cross"]).toBe(true);
+    expect(cross.controls["face.bottom"]).toBe(1);
+
+    const stickUp = await firstReport("left-stick-up");
+    expect(stickUp.controls["axis.lx"]).toBe(0);
+    expect(stickUp.controls["axis.ly"]).toBe(-1);
+
+    const stickDiagonal = await firstReport("stick-up-right");
+    expect(stickDiagonal.controls["axis.lx"]).toBe(1);
+    expect(stickDiagonal.controls["axis.ly"]).toBe(-1);
+
+    const dpad = await firstReport("dpad-up-right");
+    expect(dpad.controls["dpad.up"]).toBe(1);
+    expect(dpad.controls["dpad.right"]).toBe(1);
+  });
+
+  test("imuSampleFromReport matches rosebutton calibrateImu and returns null for non-IMU reports", async () => {
+    const calibration = parseCalibration(CALIBRATION_HEX)!;
+    const [restReport] = await decodeReportsFromHexLines([REST_LINE], { calibration });
+    const sample = imuSampleFromReport(restReport!, calibration);
+    expect(sample).not.toBeNull();
+    const rosebutton = await loadSibling<RosebuttonDualSenseModule>("rosebutton", "src/capture/hid/dualsense.ts");
+    const fields = restReport!.fields;
+    const raw = (name: string): number => fields[name] as number;
+    const expected = rosebutton.calibrateImu(
+      [raw("gyro_x"), raw("gyro_y"), raw("gyro_z")],
+      [raw("accel_x"), raw("accel_y"), raw("accel_z")],
+      calibration,
+    );
+    expect(sample!.transport).toBe("usb");
+    expect(sample!.sensorTicks).toBe(restReport!.sensorTimestamp!);
+    expect(sample!.gyroDps).toEqual(expected.gyroKernelDps);
+    expect(sample!.accelG).toEqual(expected.accelG);
+    expect(sample!.fields).toBe(restReport!.fields);
+    expect(sample!.controls).toBe(restReport!.controls);
+
+    const [simple] = await decodeReportsFromHexLines(["017d7e8382280001ff00"]);
+    expect(imuSampleFromReport(simple!, calibration)).toBeNull();
+    const usbWire = bytesOfHex(REST_LINE);
+    const audioWire = await buildBtWire(0x12, usbWire.subarray(1), Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9));
+    const [audio] = await decodeReportsFromHexLines([hexOfBytes(audioWire)]);
+    expect(imuSampleFromReport(audio!, calibration)).toBeNull();
+
+    const { sensorTimestamp: _dropped, ...withoutTimestamp } = restReport!;
+    const noTimestamp: DecodedReportInfo = {
+      ...withoutTimestamp,
+      fields: { ...fields, sensor_timestamp: undefined },
+    };
+    expect(imuSampleFromReport(noTimestamp, calibration)).toBeNull();
+    expect(imuSampleFromReport({ ...noTimestamp, fields: { sensor_timestamp: 123 } }, calibration)).toBeNull();
   });
 });
 
@@ -595,5 +759,101 @@ describe("snapshot fixtures", () => {
     await expect(
       snapshotFromFixture(join(FIXTURES, "rest.hex"), { calibrationPath: join(FIXTURES, "missing-cal.hex") }),
     ).rejects.toThrow(/missing-cal\.hex.*not readable/i);
+  });
+
+  test("all 39 bundled fixtures snapshot to 50 USB reports at ~250 Hz with expected geometry", async () => {
+    const files = readdirSync(FIXTURES)
+      .filter((name) => name.endsWith(".hex") && name !== "calibration.hex")
+      .sort();
+    expect(files).toHaveLength(39);
+    const snapshots = new Map<string, SpatialSnapshot>();
+    for (const file of files) {
+      const snapshot = await snapshotFromFixture(join(FIXTURES, file));
+      expect(snapshot.reports).toBe(50);
+      expect(snapshot.transport).toBe("usb");
+      expect(Math.abs(snapshot.rate_hz - 249.665)).toBeLessThan(0.5);
+      snapshots.set(file.replace(/\.hex$/, ""), snapshot);
+    }
+    const snap = (name: string): SpatialSnapshot => {
+      const snapshot = snapshots.get(name);
+      if (snapshot === undefined) throw new Error(`missing fixture snapshot: ${name}`);
+      return snapshot;
+    };
+
+    expect(snap("rest").pose.tilt).toBe("flat face up");
+    expect(snap("nose-up-60").pose.pitch_deg).toBeCloseTo(60, 1);
+    expect(snap("nose-up-60").pose.tilt).toBe("nose up 60 deg");
+    expect(snap("roll-right-45").pose.roll_deg).toBeCloseTo(45, 1);
+    expect(snap("roll-right-45").pose.tilt).toBe("tilted right 45 deg");
+    expect(
+      snap("touch-two").touches.map((touch) => [touch.slot, touch.id, touch.raw_x, touch.raw_y, touch.zone]),
+    ).toEqual([
+      [0, 3, 100, 200, "top-left"],
+      [1, 7, 1800, 1000, "bottom-right"],
+    ]);
+    expect(snap("nose-up-134").pose.pitch_deg).toBeCloseTo(134, 1);
+    expect(snap("nose-up-134").pose.tilt).toBe("nose up 134 deg");
+    expect(snap("nose-up-135").pose.pitch_deg).toBeCloseTo(135, 1);
+    expect(snap("nose-up-135").pose.tilt).toBe("upside down");
+    expect(snap("roll-right-120").pose.roll_deg).toBeCloseTo(120, 1);
+    expect(snap("roll-right-120").pose.tilt).toBe("on its side 120 deg");
+    expect(snap("roll-left-120").pose.roll_deg).toBeCloseTo(-120, 1);
+    expect(snap("roll-left-120").pose.tilt).toBe("on its side 120 deg");
+    expect(snap("roll-right-95").pose.roll_deg).toBeCloseTo(95, 1);
+    expect(snap("roll-right-95").pose.tilt).toBe("on its side 95 deg");
+    expect(snap("tilt-60-60").pose.pitch_deg).toBeCloseTo(60, 1);
+    expect(snap("tilt-60-60").pose.roll_deg).toBeCloseTo(60, 1);
+    expect(snap("tilt-60-60").pose.tilt).toBe("on its side 60 deg");
+    expect(snap("flat-14-5").pose.tilt).toBe("flat face up");
+    expect(snap("nose-up-16").pose.pitch_deg).toBeCloseTo(16, 1);
+    expect(snap("nose-up-16").pose.tilt).toBe("nose up 16 deg");
+
+    const stale = snap("touch-stale-slot").touches;
+    expect(stale).toHaveLength(1);
+    expect(stale[0]).toMatchObject({ slot: 0, id: 5, raw_x: 200, raw_y: 900, zone: "bottom-left" });
+    const changed = snap("touch-window-change").touches;
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toMatchObject({ slot: 1, id: 7, raw_x: 1800, raw_y: 1000, zone: "bottom-right" });
+    expect(snap("touch-boundary-640-360").touches).toHaveLength(1);
+    expect(snap("touch-boundary-640-360").touches[0]).toMatchObject({ raw_x: 640, raw_y: 360, zone: "center" });
+    expect(snap("touch-boundary-1280-720").touches[0]).toMatchObject({ raw_x: 1280, raw_y: 720, zone: "bottom-right" });
+    expect(snap("touch-top").touches[0]).toMatchObject({ raw_x: 960, raw_y: 0, zone: "top" });
+    expect(snap("touch-bottom").touches[0]).toMatchObject({ raw_x: 960, raw_y: 1079, zone: "bottom" });
+    expect(snap("touch-left").touches[0]).toMatchObject({ raw_x: 0, raw_y: 540, zone: "left" });
+    expect(snap("touch-right").touches[0]).toMatchObject({ raw_x: 1919, raw_y: 540, zone: "right" });
+    expect(snap("cross-pressed").buttons).toEqual(["face.bottom"]);
+  });
+
+  test("all 39 fixtures (1950 frames) match rosebutton decodeSonyReport exactly", async () => {
+    const rosebutton = await loadSibling<RosebuttonDualSenseModule>("rosebutton", "src/capture/hid/dualsense.ts");
+    const calibration = parseCalibration(CALIBRATION_HEX)!;
+    const files = readdirSync(FIXTURES)
+      .filter((name) => name.endsWith(".hex") && name !== "calibration.hex")
+      .sort();
+    expect(files).toHaveLength(39);
+    let frames = 0;
+    for (const file of files) {
+      const lines = readFileSync(join(FIXTURES, file), "utf8")
+        .split(/\r?\n/)
+        .filter((line) => line.trim() !== "");
+      const decoded = await decodeReportsFromHexLines(lines, { calibration });
+      expect(decoded).toHaveLength(lines.length);
+      lines.forEach((line, index) => {
+        const wire = bytesOfHex(line.trim());
+        const reportId = wire[0]!;
+        const direct = rosebutton.decodeSonyReport(0x054c, 0x0ce6, reportId, wire.subarray(1), calibration);
+        expect(direct).not.toBeNull();
+        const actual = decoded[index]!;
+        expect(actual.decoder).toBe(direct!.decoder);
+        expect(actual.transport).toBe(direct!.transport);
+        expect(actual.seqNumber).toBe(direct!.seqNumber);
+        expect(actual.sensorTimestamp).toBe(direct!.sensorTimestamp);
+        expect(actual.crcOk).toEqual(direct!.crcOk);
+        expect(actual.fields).toEqual(direct!.fields);
+        expect(actual.controls).toEqual(direct!.controls);
+        frames++;
+      });
+    }
+    expect(frames).toBe(1950);
   });
 });
