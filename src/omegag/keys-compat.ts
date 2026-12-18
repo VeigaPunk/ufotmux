@@ -26,6 +26,55 @@
  */
 import type { KeyCompatReport } from "../contracts.ts";
 
+/**
+ * Rust `char::is_whitespace` (Unicode White_Space). Differs from JS `\s`:
+ * includes U+0085 (NEL) and excludes U+FEFF (BOM).
+ */
+export function isOmegaGWhitespace(c: string): boolean {
+  const cp = c.codePointAt(0)!;
+  return (
+    cp === 0x20 ||
+    (cp >= 0x09 && cp <= 0x0d) ||
+    cp === 0x85 ||
+    cp === 0xa0 ||
+    cp === 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200a) ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    cp === 0x202f ||
+    cp === 0x205f ||
+    cp === 0x3000
+  );
+}
+
+/** Trim matching Rust `str::trim` (`char::is_whitespace`). */
+export function trimOmegaGWhitespace(value: string): string {
+  const chars = Array.from(value);
+  let start = 0;
+  let end = chars.length;
+  while (start < end && isOmegaGWhitespace(chars[start]!)) start++;
+  while (end > start && isOmegaGWhitespace(chars[end - 1]!)) end--;
+  return chars.slice(start, end).join("");
+}
+
+/** Split matching Rust `str::split_whitespace` (`char::is_whitespace`). */
+export function splitOmegaGWhitespace(value: string): string[] {
+  const out: string[] = [];
+  let word = "";
+  for (const c of Array.from(value)) {
+    if (isOmegaGWhitespace(c)) {
+      if (word !== "") {
+        out.push(word);
+        word = "";
+      }
+    } else {
+      word += c;
+    }
+  }
+  if (word !== "") out.push(word);
+  return out;
+}
+
 /** Win32 virtual-key table from omegag `keys.rs` (code, name without `VK_`). */
 const WIN_VK_ENTRIES: ReadonlyArray<readonly [number, string]> = [
   [0x08, "BACK"], [0x09, "TAB"], [0x0c, "CLEAR"], [0x0d, "RETURN"], [0x10, "SHIFT"],
@@ -200,7 +249,7 @@ export function parseOmegaGCombo(s: string): string[] | null {
   if (token === "") return null;
 
   if (token.includes("+") && token !== "+") {
-    const parts = token.split("+").map((part) => keyFromName(part.trim()));
+    const parts = token.split("+").map((part) => keyFromName(trimOmegaGWhitespace(part)));
     if (parts.some((part) => part === null)) return null;
     return parts as string[];
   }
