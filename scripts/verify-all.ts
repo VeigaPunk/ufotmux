@@ -14,7 +14,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { REPO_ROOT } from "../src/paths.ts";
+import { REPO_ROOT, siblingDir } from "../src/paths.ts";
 import { extraOptionLines } from "../src/assemble.ts";
 import {
   deriveCapabilities,
@@ -37,6 +37,7 @@ import {
   validateOmegaGConfigObject,
 } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
+import { runBridgeProbe } from "../src/bridge/index.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
@@ -297,6 +298,35 @@ async function spatialReplayChecks(): Promise<void> {
   rmSync(tempDir, { recursive: true, force: true });
 }
 
+async function bridgeChecks(): Promise<void> {
+  const bridgeServer = join(siblingDir("rosebutton"), "bridge", "server.mjs");
+  if (!existsSync(TMUX_37) || !existsSync(bridgeServer)) {
+    check("bridge-live-dictionary", true, "skipped: tmux 3.7 or rosebutton bridge missing");
+    return;
+  }
+  const tmpdir = join(OUT, `vbt-${process.pid.toString(36)}`);
+  try {
+    const result = await runBridgeProbe({ tmuxBin: TMUX_37, tmpdir });
+    check(
+      "bridge-live-dictionary",
+      result.ok &&
+        result.bridge_version === "tmux 3.7" &&
+        result.prefix === "prefix C-b" &&
+        result.listKeysLines > 275 &&
+        result.bettermux_bindings === 11 &&
+        result.errors.length === 0 &&
+        result.usedProbe === false &&
+        result.probeSocket === null &&
+        result.cleanup.cleaned,
+      `version=${result.bridge_version} prefix=${result.prefix} listKeysLines=${result.listKeysLines} bettermux=${result.bettermux_bindings} errors=${result.errors.length} usedProbe=${result.usedProbe} cleaned=${result.cleanup.cleaned}`,
+    );
+  } catch (error) {
+    check("bridge-live-dictionary", false, error instanceof Error ? error.message : String(error));
+  } finally {
+    rmSync(tmpdir, { recursive: true, force: true });
+  }
+}
+
 async function spatialAndOmegaGChecks(): Promise<void> {
   const fixtures = join(REPO_ROOT, "src", "spatial", "fixtures");
   const target = { session: "main", window: "main:0" };
@@ -517,6 +547,7 @@ async function main(): Promise<number> {
   } finally {
     rmSync(VERIFY_TMP, { recursive: true, force: true });
   }
+  await bridgeChecks();
   await spatialAndOmegaGChecks();
   await spatialReplayChecks();
   await imageChecks();

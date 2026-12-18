@@ -21,6 +21,7 @@ import { snapshotFromFixture } from "./spatial/index.ts";
 import { actionsForSnapshot, formatTmuxArgv } from "./spatial/actions.ts";
 import { emitOmegaGConfig, validateOmegaGAction } from "./omegag/index.ts";
 import { verifyGeneratedImage, type VerifyGeneratedImageInput } from "./image/index.ts";
+import { runBridgeProbe } from "./bridge/index.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
@@ -301,6 +302,31 @@ async function commandOmegaG(argv: string[], io: CliIO): Promise<number> {
   return 0;
 }
 
+async function commandBridge(argv: string[], io: CliIO): Promise<number> {
+  const parsed = parseArgs(argv, ["tmux-bin", "tmpdir", "socket", "out", "node-bin"], ["json"]);
+  const result = await runBridgeProbe({
+    tmuxBin: parsed.flags["tmux-bin"],
+    tmpdir: parsed.flags.tmpdir,
+    socket: parsed.flags.socket,
+    nodeBin: parsed.flags["node-bin"],
+  });
+  const outPath = parsed.flags.out;
+  if (outPath !== undefined) {
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
+  }
+  if (parsed.booleans.has("json")) {
+    io.stdout(JSON.stringify(result, null, 2));
+  } else {
+    for (const check of result.checks) io.stdout(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}`);
+    io.stdout(
+      `bridge ${result.bridge_version} prefix=${result.prefix} listKeysLines=${result.listKeysLines} bettermux=${result.bettermux_bindings} errors=${result.errors.length} usedProbe=${result.usedProbe}`,
+    );
+    io.stdout(result.ok ? "bridge live dictionary OK" : "bridge live dictionary FAILED");
+  }
+  return result.ok ? 0 : 1;
+}
+
 async function commandVerifyImage(argv: string[], io: CliIO): Promise<number> {
   if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
     io.stdout(USAGE);
@@ -399,6 +425,7 @@ const USAGE = `Usage: bettermux <command> [options]
 
 Commands:
   probe    --fixture <3.4|3.7|3.8> | --tmux-bin <path> [--temp-dir DIR] [--json]
+  bridge   [--tmux-bin <path>] [--tmpdir DIR] [--socket NAME] [--out FILE] [--node-bin PATH] [--json]
   theme    <colour> | --image PNG [--emit --fixture 3.7] [--json]
   bootstrap --fixture <ver> | --tmux-bin <path> [--temp-dir DIR] [--color C | --image PNG]
             [--out FILE] [--apply --tmpdir DIR --socket NAME] [--entry-key K] [--table-name T] [--json]
@@ -418,6 +445,8 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
     switch (command) {
       case "probe":
         return await commandProbe(rest, io);
+      case "bridge":
+        return await commandBridge(rest, io);
       case "theme":
         return await commandTheme(rest, io);
       case "bootstrap":

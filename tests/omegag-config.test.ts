@@ -94,9 +94,22 @@ describe("emitOmegaGConfig buttons", () => {
         ...(c.session !== undefined ? { session: c.session } : {}),
         ...(c.window !== undefined ? { window: c.window } : {}),
       });
-      const session = c.session ?? "main";
-      const window = c.window ?? `${session}:0`;
-      expect(result.warnings, label).toEqual([]);
+      const expectedWarnings: string[] = [];
+      let session = c.session ?? "main";
+      if (c.session === "") {
+        expectedWarnings.push('invalid session target "" (must not be empty); using "main"');
+        session = "main";
+      }
+      let window: string;
+      if (c.window === undefined) {
+        window = `${session}:0`;
+      } else if (c.window === "") {
+        expectedWarnings.push(`invalid window target "" (must not be empty); using "${session}:0"`);
+        window = `${session}:0`;
+      } else {
+        window = c.window;
+      }
+      expect(result.warnings, label).toEqual(expectedWarnings);
       const parsed = Bun.TOML.parse(result.toml) as Record<string, any>;
       const buttons = parsed.buttons as Record<string, string>;
       const expectedArgv = {
@@ -149,8 +162,10 @@ describe("emitOmegaGConfig buttons", () => {
       );
       expect(matches.length, key).toBe(1);
     }
-    expect(result.warnings[0]).toBe(
-      `button "cross" invalid action (${validateOmegaGAction("nosuchtoken").error}); ignored`,
+    expect(
+      result.warnings.find((warning) => warning.includes('invalid button "cross"')),
+    ).toBe(
+      `invalid button "cross" action "nosuchtoken": ${validateOmegaGAction("nosuchtoken").error}; using default`,
     );
     expect(buttons.cross).toBe(DEFAULT_BUTTONS.cross);
     expect(buttons.circle).toBe(DEFAULT_BUTTONS.circle);
