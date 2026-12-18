@@ -1,0 +1,118 @@
+/**
+ * Theme colour adapter over the rosebuttonxxt colour core.
+ *
+ * The core module is resolved at runtime through `loadSibling` (sibling checkout
+ * discovery lives in `src/paths.ts`) and called exactly once per conversion via
+ * `formatAll`, reading the rows bettermux needs by id.
+ */
+import type { ThemeColor } from "../contracts.ts";
+import { loadSibling } from "../paths.ts";
+
+interface ColorRow {
+  id: string;
+  label: string;
+  family: string;
+  familyId: string;
+  text: string;
+  inGamut: boolean;
+  mapped: boolean;
+}
+
+type ParseResult =
+  | { ok: true; color: unknown; notation: string }
+  | { ok: false; error: { kind: string; message: string } };
+
+interface ColorCore {
+  parseColor(text: string): ParseResult;
+  fromRgba8(r: number, g: number, b: number, a?: number): unknown;
+  formatAll(color: unknown): ColorRow[];
+  registry: readonly unknown[];
+}
+
+const MAX_TEXT_LENGTH = 1024;
+
+const colorCore = await loadSibling<ColorCore>("rosebuttonxxt", "src/color/index.js");
+
+function requireRow(rows: Map<string, ColorRow>, id: string): string {
+  const row = rows.get(id);
+  if (row === undefined || row.text === "") {
+    throw new Error(`rosebuttonxxt produced no ${id} notation for this color`);
+  }
+  return row.text;
+}
+
+function themeColorFromParsed(color: unknown): ThemeColor {
+  const rows = new Map(colorCore.formatAll(color).map((row) => [row.id, row]));
+  const hexRow = requireRow(rows, "hex6");
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hexRow);
+  if (match === null) {
+    throw new Error(`rosebuttonxxt produced an invalid hex6 notation: ${JSON.stringify(hexRow)}`);
+  }
+  return {
+    hex6: hexRow.toLowerCase(),
+    rgb: [
+      Number.parseInt(match[1]!, 16),
+      Number.parseInt(match[2]!, 16),
+      Number.parseInt(match[3]!, 16),
+    ],
+    tmuxColour: requireRow(rows, "tmux-colour"),
+    tmuxRgb: requireRow(rows, "tmux-rgb"),
+  };
+}
+
+/**
+ * Parse any rosebuttonxxt colour notation into the plain `ThemeColor` contract.
+ *
+ * Guards non-string input and the 1024-character input cap, then throws an
+ * Error carrying the core's error kind and message when parsing fails.
+ */
+export function themeColorFromText(text: string): ThemeColor {
+  if (typeof text !== "string") {
+    const kind = text === null ? "null" : typeof text;
+    throw new TypeError(`themeColorFromText: expected a string color, got ${kind}`);
+  }
+  if (text.length > MAX_TEXT_LENGTH) {
+    throw new Error(
+      `themeColorFromText: color text is ${text.length} characters; the limit is ${MAX_TEXT_LENGTH}`,
+    );
+  }
+  const parsed = colorCore.parseColor(text);
+  if (!parsed.ok) {
+    throw new Error(`themeColorFromText: ${parsed.error.kind}: ${parsed.error.message}`);
+  }
+  return themeColorFromParsed(parsed.color);
+}
+
+/** Build a `ThemeColor` from 8-bit sRGB channels (alpha defaults to opaque 255). */
+export function themeColorFromRgba8(r: number, g: number, b: number, a = 255): ThemeColor {
+  return themeColorFromParsed(colorCore.fromRgba8(r, g, b, a));
+}
+
+/**
+ * Build a tmux style colour token for the fg or bg slot.
+ *
+ * Truecolor (default) emits `fg=#rrggbb` / `bg=#rrggbb`; 256-colour emits
+ * `fg=colourN` / `bg=colourN`.
+ */
+export function tmuxStyleToken(
+  color: ThemeColor,
+  slot: "fg" | "bg" = "fg",
+  truecolor = true,
+): string {
+  if (slot !== "fg" && slot !== "bg") {
+    throw new Error(`tmuxStyleToken: slot must be "fg" or "bg", got ${JSON.stringify(slot)}`);
+  }
+  return truecolor ? `${slot}=${color.hex6}` : `${slot}=${color.tmuxColour}`;
+}
+
+/**
+ * Whether `text` is a colour token tmux accepts: `#rrggbb` (either case) or
+ * `colour<N>` / `color<N>` with N in 0..255. Rejects short/alpha hex, names
+ * such as `none`, and out-of-range indices such as `colour256`.
+ */
+export function isValidTmuxColourToken(text: string): boolean {
+  if (typeof text !== "string") return false;
+  if (/^#[0-9a-fA-F]{6}$/.test(text)) return true;
+  const match = /^colou?r(\d{1,3})$/i.exec(text);
+  return match !== null && Number(match[1]) <= 255;
+}
