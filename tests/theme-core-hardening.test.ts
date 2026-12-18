@@ -132,7 +132,7 @@ describe("theme derivation hardening", () => {
     expect(model.roles.fg.hex6).toBe("#78bcff");
     expect(model.roles.muted.hex6).toBe("#1563af");
     expect(model.roles.muted.rgb).toEqual([21, 99, 175]);
-    expect(model.contrast).toEqual({ fgOnBg: "7.13:1", accentOnBg: "4.43:1" });
+    expect(model.contrast).toEqual({ fgOnBg: "7.12:1", accentOnBg: "4.43:1" });
   });
 
   test("themeFromImage apple.png centre base is #c70904 with muted distinct from bg", () => {

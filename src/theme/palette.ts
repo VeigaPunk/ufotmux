@@ -2,7 +2,10 @@
  * Deterministic sRGB palette helpers and theme derivation.
  *
  * All maths is local (no rosebuttonxxt colour-core internals): sRGB-encoded
- * channel mixing plus WCAG relative luminance and contrast ratio.
+ * channel mixing plus WCAG relative luminance and contrast ratio. Core has no
+ * numeric luminance/contrast API, so these helpers mirror its derived rows on
+ * opaque 8-bit sRGB inputs; contrast labels truncate to two decimals, never
+ * rounding up to a WCAG threshold.
  */
 import type { ThemeColor, ThemeModel, ThemeRoles } from "../contracts.ts";
 import { themeColorFromRgba8, themeColorFromText } from "./color.ts";
@@ -70,7 +73,10 @@ export function contrastRatio(a: Rgb, b: Rgb): number {
 }
 
 function formatContrast(ratio: number): string {
-  return `${ratio.toFixed(2)}:1`;
+  // Truncate (not round) so a ratio below a threshold never displays as meeting it;
+  // matches rosebuttonxxt derived.js `ratio()` while keeping fixed two-decimal width.
+  const truncated = Math.floor(ratio * 100 + 1e-9) / 100;
+  return `${truncated.toFixed(2)}:1`;
 }
 
 function deriveForeground(baseRgb: Rgb, bgRgb: Rgb): Rgb {
@@ -159,7 +165,9 @@ function buildTheme(source: string, base: ThemeColor): ThemeModel {
  * so `muted` never collapses onto `bg`; if still below 2:1 it is nudged toward
  * `fg` until it reaches 2:1), and `alert` starts at `#e63946`
  * (then `#ff6b6b`, then progressively lighter) until it reaches 4.5:1
- * against `bg`.
+ * against `bg`. Contrast strings truncate to two decimals so values below 4.5/7
+ * never round up across the threshold. Input alpha is projected away at the
+ * opaque 8-bit `ThemeColor` boundary (matching rosebuttonxxt's tmux formatters).
  */
 export function themeFromColor(input: string): ThemeModel {
   const base = themeColorFromText(input);
@@ -174,7 +182,8 @@ export function themeFromColor(input: string): ThemeModel {
  * else throws a RangeError. `source` is `image:<path>` for the default centre
  * or `<path>@<x>,<y>` when explicit coordinates are supplied. The pixel's RGB
  * channels are used directly; alpha does not affect the derived theme because
- * `ThemeColor` carries no alpha channel.
+ * `ThemeColor` carries no alpha channel (alpha is projected away at the opaque
+ * 8-bit boundary).
  */
 export function themeFromImage(pngPath: string, opts: { x?: number; y?: number } = {}): ThemeModel {
   const { width, height } = readPngDimensions(pngPath);

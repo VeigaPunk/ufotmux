@@ -4,6 +4,9 @@
  * The core module is resolved at runtime through `loadSibling` (sibling checkout
  * discovery lives in `src/paths.ts`) and called exactly once per conversion via
  * `formatAll`, reading the rows bettermux needs by id.
+ *
+ * `ThemeColor` is opaque 8-bit sRGB: alpha in text/RGBA8 input is projected
+ * away (matching rosebuttonxxt's `tmux-colour`/`tmux-rgb` rows), not composited.
  */
 import type { ThemeColor } from "../contracts.ts";
 import { loadSibling } from "../paths.ts";
@@ -64,7 +67,9 @@ function themeColorFromParsed(color: unknown): ThemeColor {
  * Parse any rosebuttonxxt colour notation into the plain `ThemeColor` contract.
  *
  * Guards non-string input and the 1024-character input cap, then throws an
- * Error carrying the core's error kind and message when parsing fails.
+ * Error carrying the core's error kind and message when parsing fails. Alpha is
+ * projected away because `ThemeColor` is opaque; translucent inputs yield the
+ * same `ThemeColor` as their unpremultiplied opaque RGB.
  */
 export function themeColorFromText(text: string): ThemeColor {
   if (typeof text !== "string") {

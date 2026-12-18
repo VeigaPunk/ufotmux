@@ -689,7 +689,7 @@ export async function runVerifier(opts: CliOptions): Promise<{
       for (const [role, hex] of Object.entries(roleExpect)) {
         if (roles[role]?.hex6 !== hex) errors.push(`roles.${role}.hex6 ${JSON.stringify(roles[role]?.hex6)} !== ${hex}`);
       }
-      if (t.contrast?.fgOnBg !== "7.13:1") errors.push(`contrast.fgOnBg ${JSON.stringify(t.contrast?.fgOnBg)}`);
+      if (t.contrast?.fgOnBg !== "7.12:1") errors.push(`contrast.fgOnBg ${JSON.stringify(t.contrast?.fgOnBg)}`);
       const skipped: any[] = Array.isArray(theme.emitted?.skipped) ? theme.emitted.skipped : [];
       if (!skipped.some((s) => s?.name === "prompt-command-cursor-colour")) {
         errors.push("emitted.skipped does not include prompt-command-cursor-colour");

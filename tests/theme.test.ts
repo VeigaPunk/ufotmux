@@ -198,6 +198,10 @@ function expectValidRole(role: ThemeColor): void {
 
 const themeInputs = ["#1e90ff", "#663399", "#c70904", "#000000", "#ffffff", "#6c6c6c", "#767676", "#123456"];
 
+function truncatedContrast(ratio: number): string {
+  return `${(Math.floor(ratio * 100 + 1e-9) / 100).toFixed(2)}:1`;
+}
+
 describe("color adapter", () => {
   test("parses #1e90ff into the ThemeColor contract", () => {
     const color = themeColorFromText("#1e90ff");
@@ -390,12 +394,12 @@ describe("palette helpers and theme derivation", () => {
 
       const fgContrast = contrastRatio(first.roles.fg.rgb, first.roles.bg.rgb);
       expect(fgContrast).toBeGreaterThanOrEqual(4.5);
-      expect(first.contrast.fgOnBg).toBe(`${fgContrast.toFixed(2)}:1`);
+      expect(first.contrast.fgOnBg).toBe(truncatedContrast(fgContrast));
       expect(first.contrast.fgOnBg).toMatch(/^\d+\.\d{2}:1$/);
       expect(Number.parseFloat(first.contrast.fgOnBg)).toBeGreaterThanOrEqual(4.5);
 
       const accentContrast = contrastRatio(first.roles.accent.rgb, first.roles.bg.rgb);
-      expect(first.contrast.accentOnBg).toBe(`${accentContrast.toFixed(2)}:1`);
+      expect(first.contrast.accentOnBg).toBe(truncatedContrast(accentContrast));
       expect(first.contrast.accentOnBg).toMatch(/^\d+\.\d{2}:1$/);
 
       expect(contrastRatio(first.roles.alert.rgb, first.roles.bg.rgb)).toBeGreaterThanOrEqual(4.5);
@@ -409,7 +413,7 @@ describe("palette helpers and theme derivation", () => {
       themeColorFromRgba8(...mix(bright.base.rgb, bright.roles.bg.rgb, 0.45)),
     );
     expect(bright.roles.alert.hex6).toBe("#ff6b6b");
-    expect(bright.contrast).toEqual({ fgOnBg: "7.13:1", accentOnBg: "4.43:1" });
+    expect(bright.contrast).toEqual({ fgOnBg: "7.12:1", accentOnBg: "4.43:1" });
 
     const dark = themeFromColor("#123456");
     expect(dark.roles.bg).toEqual(dark.base);

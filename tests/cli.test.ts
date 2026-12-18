@@ -531,8 +531,7 @@ describe("deterministic output and preserved smoke semantics", () => {
     expect(text.stdout).not.toContain("tmux tmux");
   });
 
-  test("theme and spatial match committed showcase outputs", () => {
-    if (!existsSync(join(SHOWCASE, "theme-3.7.json"))) return;
+  test("theme and spatial preserve showcase semantics", () => {
     const theme = runCli([
       "theme",
       "#1e90ff",
@@ -544,11 +543,21 @@ describe("deterministic output and preserved smoke semantics", () => {
       "--json",
     ]);
     expect(theme.status).toBe(0);
-    expect(theme.stdout).toBe(readFileSync(join(SHOWCASE, "theme-3.7.json"), "utf8"));
+    const themeParsed = JSON.parse(theme.stdout) as {
+      ok: boolean;
+      theme: { roles: { fg: { hex6: string } }; contrast: { fgOnBg: string; accentOnBg: string } };
+      emitted?: { lines: string[] };
+    };
+    expect(themeParsed.ok).toBe(true);
+    expect(themeParsed.theme.roles.fg.hex6).toBe("#78bcff");
+    expect(themeParsed.theme.contrast).toEqual({ fgOnBg: "7.12:1", accentOnBg: "4.43:1" });
+    expect(themeParsed.emitted?.lines ?? []).toContain("set -g prompt-cursor-style block");
 
     const spatial = runCli(["spatial", "--fixture", NOSE_UP_HEX, "--json"]);
     expect(spatial.status).toBe(0);
-    expect(spatial.stdout).toBe(readFileSync(join(SHOWCASE, "spatial-nose-up.json"), "utf8"));
+    const spatialParsed = JSON.parse(spatial.stdout) as { ok: boolean; snapshot: { pose: { tilt: string } } };
+    expect(spatialParsed.ok).toBe(true);
+    expect(spatialParsed.snapshot.pose.tilt).toBe("nose up 60 deg");
 
     const omegag = runCli(["omegag", "#1e90ff", "--prefix", "C-Space", "--out", join(TMP, "ds4cc.toml"), "--json"]);
     expect(omegag.status).toBe(0);

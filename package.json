@@ -10,6 +10,7 @@
     "verify": "bun scripts/verify-all.ts",
     "verify:wall": "bun scripts/verify-wall.ts",
     "verify:theme": "bun scripts/verify-theme.ts",
+    "verify:color": "node scripts/verify-color-parity.ts && bun scripts/verify-color-parity.ts",
     "showcase:reproduce": "bash scripts/reproduce-showcase.sh",
     "showcase:verify": "bun scripts/verify-evidence.ts",
     "showcase:check": "bun test tests/evidence.test.ts && bun scripts/verify-evidence.ts"

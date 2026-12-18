@@ -181,21 +181,22 @@ async function rolesCheck(): Promise<string> {
     const bgLuminance = relativeLuminance(first.roles.bg.rgb);
     assert(bgLuminance < 0.15, `${input}: bg luminance ${bgLuminance.toFixed(4)} >= 0.15`);
 
+    const truncate2 = (ratio: number): string => (Math.floor(ratio * 100 + 1e-9) / 100).toFixed(2);
     const fgContrast = contrastRatio(first.roles.fg.rgb, first.roles.bg.rgb);
     assert(fgContrast >= 4.5, `${input}: fg contrast ${fgContrast.toFixed(3)} < 4.5`);
-    const expectedFg = `${fgContrast.toFixed(2)}:1`;
+    const expectedFg = `${truncate2(fgContrast)}:1`;
     assert(
       first.contrast.fgOnBg === expectedFg,
       `${input}: fgOnBg ${JSON.stringify(first.contrast.fgOnBg)} != ${JSON.stringify(expectedFg)}`,
     );
     assert(
       /^\d+\.\d{2}:1$/.test(first.contrast.fgOnBg),
-      `${input}: fgOnBg ${JSON.stringify(first.contrast.fgOnBg)} is not toFixed(2):1`,
+      `${input}: fgOnBg ${JSON.stringify(first.contrast.fgOnBg)} is not a 2-decimal label`,
     );
     const accentContrast = contrastRatio(first.roles.accent.rgb, first.roles.bg.rgb);
     assert(
-      first.contrast.accentOnBg === `${accentContrast.toFixed(2)}:1`,
-      `${input}: accentOnBg ${JSON.stringify(first.contrast.accentOnBg)} != ${JSON.stringify(`${accentContrast.toFixed(2)}:1`)}`,
+      first.contrast.accentOnBg === `${truncate2(accentContrast)}:1`,
+      `${input}: accentOnBg ${JSON.stringify(first.contrast.accentOnBg)} != ${JSON.stringify(`${truncate2(accentContrast)}:1`)}`,
     );
 
     const alertContrast = contrastRatio(first.roles.alert.rgb, first.roles.bg.rgb);
@@ -216,10 +217,10 @@ async function rolesCheck(): Promise<string> {
   assert(pinned.roles.alert.hex6 === "#ff6b6b", `pinned alert=${pinned.roles.alert.hex6}`);
   assertEqual(
     pinned.contrast,
-    { fgOnBg: "7.13:1", accentOnBg: "4.43:1" },
+    { fgOnBg: "7.12:1", accentOnBg: "4.43:1" },
     "pinned #1e90ff contrast",
   );
-  return `${CORPUS.length}/${CORPUS.length} corpus inputs deterministic; accent=base; bg lum<0.15; fg>=4.5 with toFixed(2)+:1; alert>=4.5; muted!=bg and >=2:1; #1e90ff pinned bg=#092b4d fg=#78bcff muted=#1563af alert=#ff6b6b contrast=7.13:1/4.43:1`;
+  return `${CORPUS.length}/${CORPUS.length} corpus inputs deterministic; accent=base; bg lum<0.15; fg>=4.5 with truncated 2dp+:1; alert>=4.5; muted!=bg and >=2:1; #1e90ff pinned bg=#092b4d fg=#78bcff muted=#1563af alert=#ff6b6b contrast=7.12:1/4.43:1`;
 }
 
 function solidRgba(
