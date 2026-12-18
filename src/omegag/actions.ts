@@ -3,17 +3,59 @@
  * `commands::parse_argv` and a validator for the action grammar in
  * `mapper.rs::resolve_grammar`.
  */
-import { parseOmegaGCombo } from "./keys-compat.ts";
+import {
+  isOmegaGWhitespace,
+  parseOmegaGCombo,
+  splitOmegaGWhitespace,
+} from "./keys-compat.ts";
 
 /** Validation result for one omegag button action string. */
 export interface OmegaGActionValidation {
   ok: boolean;
-  /** Recognized kind: empty, macro, workspace, text, line, hold, repeat, seq, exec, sh, hypr, tmux, mouse, rumble, profile, launcher, mic, keys. */
+  /** Recognized kind: empty, tmux-action, macro, workspace, text, line, hold, repeat, seq, exec, sh, hypr, tmux, mouse, rumble, profile, launcher, mic, keys. */
   kind?: string;
   error?: string;
 }
 
-const WHITESPACE = /\s/;
+/** Exact action names recognized by omegag `mapper.rs::default_key_for_action`. */
+export const OMEGAG_DEFAULT_TMUX_ACTIONS: Readonly<Record<string, true>> = {
+  "previous-window": true,
+  "next-window": true,
+  "new-window": true,
+  "new-window -c ~": true,
+  "new-window -c ~/": true,
+  "new-window -c $HOME": true,
+  'new-window -c "$HOME"': true,
+  "kill-window": true,
+  "copy-mode": true,
+  "resize-pane -Z": true,
+  "last-pane": true,
+  "select-pane": true,
+  "last-window": true,
+  "detach-client": true,
+  "split-window -h": true,
+  "split-window -h -c": true,
+  "split-window -v": true,
+  "split-window -v -c": true,
+};
+
+/**
+ * True when omegag resolves `value` through `default_key_for_action`: an exact
+ * table entry, or the first whitespace-delimited token that is itself an exact
+ * entry (e.g. `select-pane -t main:0 -U` via `select-pane`).
+ */
+export function isOmegaGTmuxActionName(value: string): boolean {
+  if (OMEGAG_DEFAULT_TMUX_ACTIONS[value] === true) return true;
+  const first = splitOmegaGWhitespace(value)[0];
+  return first !== undefined && first !== value && OMEGAG_DEFAULT_TMUX_ACTIONS[first] === true;
+}
+
+function containsOmegaGWhitespace(value: string): boolean {
+  for (const c of Array.from(value)) {
+    if (isOmegaGWhitespace(c)) return true;
+  }
+  return false;
+}
 
 /**
  * Shell-like tokenizer mirroring omegag `commands::parse_argv`: single quotes
@@ -67,7 +109,7 @@ export function tokenizeOmegaGArgv(value: string): string[] {
       if (i >= chars.length) throw new Error("trailing backslash");
       word += chars[i++]!;
       started = true;
-    } else if (WHITESPACE.test(c)) {
+    } else if (isOmegaGWhitespace(c)) {
       if (started) {
         words.push(word);
         word = "";
@@ -93,7 +135,15 @@ export function tokenizeOmegaGArgv(value: string): string[] {
 export function quoteOmegaGArgv(argv: string[]): string {
   return argv
     .map((token) => {
-      if (token !== "" && !/[\s'"\\]/.test(token)) return token;
+      if (
+        token !== "" &&
+        !containsOmegaGWhitespace(token) &&
+        !token.includes("'") &&
+        !token.includes('"') &&
+        !token.includes("\\")
+      ) {
+        return token;
+      }
       if (!token.includes("'")) return `'${token}'`;
       return `"${token.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     })
@@ -114,7 +164,7 @@ function parseMacro(body: string): string | null {
   let i = 0;
   let steps = 0;
   while (i < chars.length) {
-    while (i < chars.length && WHITESPACE.test(chars[i]!)) i++;
+    while (i < chars.length && isOmegaGWhitespace(chars[i]!)) i++;
     if (i >= chars.length) break;
     if (chars[i] === '"') {
       i++;
@@ -134,14 +184,14 @@ function parseMacro(body: string): string | null {
         }
       }
       if (!closed) return "unterminated macro text quote";
-      if (i < chars.length && !WHITESPACE.test(chars[i]!)) {
+      if (i < chars.length && !isOmegaGWhitespace(chars[i]!)) {
         return "macro text must be followed by whitespace";
       }
       steps++;
       continue;
     }
     const start = i;
-    while (i < chars.length && !WHITESPACE.test(chars[i]!)) i++;
+    while (i < chars.length && !isOmegaGWhitespace(chars[i]!)) i++;
     const token = chars.slice(start, i).join("");
     const first = token[0];
     if (first === "+" || first === "-") {
@@ -231,7 +281,7 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
     return error === null ? { ok: true, kind: "repeat" } : fail("repeat", error);
   }
   if (value.startsWith("seq:")) {
-    const tokens = value.slice(4).split(/\s+/).filter((t) => t !== "");
+    const tokens = splitOmegaGWhitespace(value.slice(4));
     if (tokens.length < 2) return fail("seq", "seq: requires at least two chords");
     for (const token of tokens) {
       if (parseOmegaGCombo(token) === null) return fail("seq", `invalid seq chord "${token}"`);
@@ -303,8 +353,9 @@ export function validateOmegaGAction(value: string): OmegaGActionValidation {
   if (value.startsWith("launcher:")) {
     return value.length > 9 ? { ok: true, kind: "launcher" } : fail("launcher", "launcher: requires a name");
   }
+  if (isOmegaGTmuxActionName(value)) return { ok: true, kind: "tmux-action" };
 
-  const tokens = value.split(/\s+/).filter((t) => t !== "");
+  const tokens = splitOmegaGWhitespace(value);
   if (tokens.length === 0) return fail("keys", "empty key sequence");
   for (const token of tokens) {
     if (parseOmegaGCombo(token) === null) return fail("keys", `invalid key combo "${token}"`);

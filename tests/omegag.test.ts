@@ -18,6 +18,7 @@ import {
   tokenizeOmegaGArgv,
   tomlString,
   validateOmegaGAction,
+  validateOmegaGConfigObject,
 } from "../src/omegag/index.ts";
 
 function makeTheme(rgb: [number, number, number]): ThemeModel {
@@ -108,12 +109,20 @@ describe("emitOmegaGConfig", () => {
 
     expect(parsed.tmux).toEqual({ auto_detect: false });
     expect(parsed.lightbar).toEqual({ r: 255, g: 140, b: 0 });
-    expect(parsed.touchpad).toEqual({ enabled: false, sensitivity: 1.0 });
-    expect(parsed.gyro).toEqual({ enabled: false });
+    expect(parsed.touchpad).toEqual({ enabled: false, sensitivity: 1.0, acceleration: true });
+    expect(parsed.gyro).toEqual({
+      enabled: false,
+      sensitivity: 12.0,
+      dead_zone: 1.5,
+      activate: "",
+      invert_x: false,
+      invert_y: false,
+    });
     expect(parsed.stick_mouse).toEqual({ enabled: true, sensitivity: 7.0, dead_zone: 6 });
     expect(parsed.scroll).toEqual({ dead_zone: 20, sensitivity: 1.0, horizontal: true });
     expect(parsed.profile_1).toBeUndefined();
     expect(parsed.profile_2).toBeUndefined();
+    expect(validateOmegaGConfigObject(parsed)).toEqual({ ok: true, errors: [] });
   });
 
   test("honors session/window targets and button overrides", () => {
@@ -190,11 +199,23 @@ describe("emitOmegaGConfig", () => {
     });
     expect(result.warnings).toEqual([]);
     const parsed = parseToml(result.toml);
-    expect(parsed.touchpad).toEqual({ enabled: true, sensitivity: 2.5 });
-    expect(parsed.gyro).toEqual({ enabled: true });
+    expect(parsed.touchpad).toEqual({ enabled: true, sensitivity: 2.5, acceleration: true });
+    expect(parsed.gyro).toEqual({
+      enabled: true,
+      sensitivity: 12.0,
+      dead_zone: 1.5,
+      activate: "",
+      invert_x: false,
+      invert_y: false,
+    });
+    expect(validateOmegaGConfigObject(parsed)).toEqual({ ok: true, errors: [] });
     const bad = emitOmegaGConfig({ touchpad: { sensitivity: -1 } });
     expect(bad.warnings).toEqual(['invalid touchpad sensitivity "-1"; using 1.0']);
-    expect(parseToml(bad.toml).touchpad).toEqual({ enabled: false, sensitivity: 1.0 });
+    expect(parseToml(bad.toml).touchpad).toEqual({
+      enabled: false,
+      sensitivity: 1.0,
+      acceleration: true,
+    });
   });
 
   test("converts tmux prefix notation and omits None/null", () => {
@@ -262,6 +283,464 @@ describe("emitOmegaGConfig", () => {
     const a = emitOmegaGConfig({ session: "s", prefix: "C-a", buttons: { l1: "x", r1: "y" } });
     const b = emitOmegaGConfig({ session: "s", prefix: "C-a", buttons: { r1: "y", l1: "x" } });
     expect(a).toEqual(b);
+  });
+
+  test("is byte-identical and TOML-roundtrips deterministically", () => {
+    const options = {
+      session: "s",
+      window: "s:1",
+      prefix: "C-a",
+      longPressMs: 900,
+      profiles: 3,
+      buttons: { r1: "y", l1: "x", circle: "text:hi" },
+    };
+    const a = emitOmegaGConfig(options);
+    const b = emitOmegaGConfig({
+      ...options,
+      buttons: { circle: "text:hi", l1: "x", r1: "y" },
+    });
+    expect(a.toml).toBe(b.toml);
+    expect(a.warnings).toEqual(b.warnings);
+    expect(a.toml.endsWith("\n")).toBe(true);
+    expect(a.toml.endsWith("\n\n")).toBe(false);
+    expect(a.toml.includes("\r")).toBe(false);
+    const parsed = Bun.TOML.parse(a.toml);
+    expect(validateOmegaGConfigObject(parsed)).toEqual({ ok: true, errors: [] });
+    expect(parseToml(a.toml)).toEqual(parsed);
+  });
+
+  test("converts the tmux prefix matrix and rejects unsupported/U+FEFF forms", () => {
+    const matrix: [string, string][] = [
+      ["C-Space", "Ctrl+Space"],
+      ["C-b", "Ctrl+b"],
+      ["M-C-a", "Alt+Ctrl+a"],
+      ["C-M-b", "Ctrl+Alt+b"],
+      ["M-S-Left", "Alt+Shift+Left"],
+      ["M-A", "Alt+Shift+a"],
+      ["M-&", "Alt+Shift+7"],
+      ["S-&", "Shift+7"],
+      ["M-{", "Alt+Shift+["],
+      ["C-[", "Ctrl+["],
+      ["C-\\", "Ctrl+\\"],
+      ["S-A", "Shift+a"],
+      ["M-C-b", "Alt+Ctrl+b"],
+      ["M-S-A", "Alt+Shift+a"],
+      ["M-!", "Alt+Shift+1"],
+      ["M-\"", "Alt+Shift+'"],
+    ];
+    for (const [input, expected] of matrix) {
+      const result = emitOmegaGConfig({ prefix: input });
+      expect(result.warnings).toEqual([]);
+      const parsed = parseToml(result.toml);
+      expect(parsed.tmux).toEqual({ auto_detect: false, prefix: expected });
+      expect(parseOmegaGCombo(expected)).not.toBeNull();
+      expect(validateOmegaGConfigObject(parsed).ok).toBe(true);
+    }
+
+    // Rust `char::is_whitespace`: U+0085 trims inside plus parts, U+FEFF does not.
+    expect(parseOmegaGCombo("Ctrl+\u0085B")).not.toBeNull();
+    expect(parseOmegaGCombo("Ctrl+\uFEFFB")).toBeNull();
+    const nel = emitOmegaGConfig({ prefix: "Ctrl+\u0085B" });
+    expect(nel.warnings).toEqual([]);
+    const nelPrefix = parseToml(nel.toml).tmux.prefix;
+    expect(typeof nelPrefix).toBe("string");
+    expect(parseOmegaGCombo(nelPrefix)).not.toBeNull();
+    const bom = emitOmegaGConfig({ prefix: "Ctrl+\uFEFFB" });
+    expect(bom.warnings).toEqual(['unsupported tmux prefix "Ctrl+\uFEFFB"']);
+    expect(parseToml(bom.toml).tmux).toEqual({ auto_detect: false });
+
+    for (const input of ["C-&", "C-@", "C-+", "M-+", "S-+", "C-a-b", "c-b", "C-é", "M-é", "C-"]) {
+      const result = emitOmegaGConfig({ prefix: input });
+      expect(result.warnings).toEqual([`unsupported tmux prefix "${input}"`]);
+      expect(parseToml(result.toml).tmux).toEqual({ auto_detect: false });
+    }
+  });
+
+  test("matches Rust whitespace handling in argv, macro, seq and bare chords", () => {
+    expect(tokenizeOmegaGArgv("a\u0085b")).toEqual(["a", "b"]);
+    expect(tokenizeOmegaGArgv("a\uFEFFb")).toEqual(["a\uFEFFb"]);
+    expect(quoteOmegaGArgv(["a\u0085b"])).toBe("'a\u0085b'");
+    expect(quoteOmegaGArgv(["a\uFEFFb"])).toBe("a\uFEFFb");
+    expect(tokenizeOmegaGArgv(quoteOmegaGArgv(["a\u0085b", "a\uFEFFb"]))).toEqual([
+      "a\u0085b",
+      "a\uFEFFb",
+    ]);
+    expect(validateOmegaGAction("seq:ctrl+a\u0085ctrl+b")).toEqual({ ok: true, kind: "seq" });
+    expect(validateOmegaGAction("seq:ctrl+a\uFEFFctrl+b").ok).toBe(false);
+    expect(validateOmegaGAction("ctrl+a\u0085ctrl+b")).toEqual({ ok: true, kind: "keys" });
+    expect(validateOmegaGAction("ctrl+a\uFEFFctrl+b").ok).toBe(false);
+    expect(validateOmegaGAction("macro:+a\u0085~10").ok).toBe(true);
+    expect(validateOmegaGAction("macro:+a\uFEFF~10").ok).toBe(false);
+  });
+
+  test("quotes session/window targets and falls back on empty or NUL targets", () => {
+    const quoted = emitOmegaGConfig({ session: "my session", window: 'dev:"2"' });
+    expect(quoted.warnings).toEqual([]);
+    const parsed = parseToml(quoted.toml);
+    expect(parsed.buttons.l1).toBe("tmux:previous-window -t 'my session'");
+    expect(tokenizeOmegaGArgv(parsed.buttons.l1.slice("tmux:".length))).toEqual([
+      "previous-window",
+      "-t",
+      "my session",
+    ]);
+    expect(tokenizeOmegaGArgv(parsed.buttons.dpad_up.slice("tmux:".length))).toEqual([
+      "select-pane",
+      "-t",
+      'dev:"2"',
+      "-U",
+    ]);
+    for (const value of Object.values(parsed.buttons)) {
+      if (value !== "") expect(validateOmegaGAction(value as string).ok).toBe(true);
+    }
+
+    const tricky: [string, string][] = [
+      ["it's", "a\\b"],
+      ["line\nbreak", "w\t1"],
+      ["both '\"", "x\\\n y"],
+    ];
+    for (const [session, window] of tricky) {
+      const result = emitOmegaGConfig({ session, window });
+      expect(result.warnings).toEqual([]);
+      const p = parseToml(result.toml);
+      expect(tokenizeOmegaGArgv(p.buttons.l1.slice("tmux:".length))).toEqual([
+        "previous-window",
+        "-t",
+        session,
+      ]);
+      expect(tokenizeOmegaGArgv(p.buttons.dpad_up.slice("tmux:".length))).toEqual([
+        "select-pane",
+        "-t",
+        window,
+        "-U",
+      ]);
+    }
+
+    const empty = emitOmegaGConfig({ session: "", window: "" });
+    expect(empty.warnings).toEqual([
+      'invalid session target "" (must not be empty); using "main"',
+      'invalid window target "" (must not be empty); using "main:0"',
+    ]);
+    const pEmpty = parseToml(empty.toml);
+    expect(pEmpty.buttons.l1).toBe("tmux:previous-window -t main");
+    expect(pEmpty.buttons.dpad_up).toBe("tmux:select-pane -t main:0 -U");
+
+    const nul = emitOmegaGConfig({ session: "a\0b", window: "w\0" });
+    expect(nul.warnings.length).toBe(2);
+    const pNul = parseToml(nul.toml);
+    expect(pNul.buttons.l1).toBe("tmux:previous-window -t main");
+    expect(pNul.buttons.dpad_up).toBe("tmux:select-pane -t main:0 -U");
+
+    const winOnly = emitOmegaGConfig({ session: "work", window: "" });
+    expect(parseToml(winOnly.toml).buttons.dpad_up).toBe("tmux:select-pane -t work:0 -U");
+  });
+
+  test("reverts invalid button overrides and guards _long rules", () => {
+    const result = emitOmegaGConfig({
+      buttons: {
+        cross: "not a key combo",
+        circle: "tmux:",
+        l3_long: "bogus",
+        r3: "mouse:left",
+        r3_long: "tmux:display-message -t main:0 held",
+        l1: "hold:ctrl+a",
+        l1_long: "text:held",
+        l2_long: "profile:next",
+        r1_long: "mouse:right",
+      },
+    });
+    const parsed = parseToml(result.toml);
+    expect(parsed.buttons.cross).toBe("tmux:display-message -t main:0 bettermux");
+    expect(parsed.buttons.circle).toBe("tmux:copy-mode -t main:0");
+    expect(parsed.buttons.l3_long).toBe("");
+    expect(parsed.buttons.r3).toBe("mouse:left");
+    expect(parsed.buttons.r3_long).toBe("tmux:display-message -t main:0 held");
+    expect(parsed.buttons.l1).toBe("hold:ctrl+a");
+    expect(parsed.buttons.l1_long).toBe("");
+    expect(parsed.buttons.l2_long).toBe("");
+    expect(parsed.buttons.r1_long).toBe("mouse:right");
+    expect(
+      result.warnings.some((w) => w.includes('invalid button "cross"') && w.includes("using default")),
+    ).toBe(true);
+    expect(
+      result.warnings.some((w) => w.includes('invalid button "circle"') && w.includes("using default")),
+    ).toBe(true);
+    expect(
+      result.warnings.some((w) => w.includes('invalid button "l3_long"') && w.includes("clearing")),
+    ).toBe(true);
+    expect(
+      result.warnings.some(
+        (w) => w.includes('button "l1_long"') && w.includes("hold:/repeat:"),
+      ),
+    ).toBe(true);
+    expect(
+      result.warnings.some(
+        (w) => w.includes('button "l2_long"') && w.includes("fire-once or mouse"),
+      ),
+    ).toBe(true);
+    for (const value of Object.values(parsed.buttons)) {
+      if (value !== "") expect(validateOmegaGAction(value as string).ok).toBe(true);
+    }
+    expect(validateOmegaGConfigObject(parsed).ok).toBe(true);
+
+    const lone = emitOmegaGConfig({ buttons: { r3_long: "nope" } });
+    expect(parseToml(lone.toml).buttons.r3).toBe("");
+    expect(parseToml(lone.toml).buttons.r3_long).toBe("");
+
+    const longOnly = emitOmegaGConfig({ buttons: { r3_long: "mouse:left" } });
+    expect(longOnly.warnings).toEqual([]);
+    expect(parseToml(longOnly.toml).buttons.r3_long).toBe("mouse:left");
+  });
+
+  test("rejects lone surrogates in tomlString and falls back in emitter", () => {
+    expect(() => tomlString("\uD800")).toThrow();
+    expect(() => tomlString("a\uDFFFb")).toThrow();
+    expect(tomlString("emoji 😀")).toBe("'emoji 😀'");
+
+    const base = emitOmegaGConfig({});
+    const sur = emitOmegaGConfig({
+      buttons: { cross: "text:\uD800", cross_long: "text:\uDC00", r3: "ok\uD800" },
+    });
+    expect(sur.warnings.length).toBe(3);
+    const parsed = parseToml(sur.toml);
+    expect(parsed.buttons.cross).toBe(parseToml(base.toml).buttons.cross);
+    expect(parsed.buttons.cross_long).toBe("");
+    expect(parsed.buttons.r3).toBe("");
+    expect(sur.toml.includes("\uD800")).toBe(false);
+    expect(validateOmegaGConfigObject(parsed).ok).toBe(true);
+
+    const targets = emitOmegaGConfig({ session: "bad\uD800", window: "w\uDFFF" });
+    expect(targets.warnings.length).toBe(2);
+    expect(parseToml(targets.toml).buttons.l1).toBe("tmux:previous-window -t main");
+  });
+
+  test("supports longPressMs overrides and validates the range", () => {
+    const custom = emitOmegaGConfig({ longPressMs: 1200 });
+    expect(custom.warnings).toEqual([]);
+    expect(parseToml(custom.toml).long_press_ms).toBe(1200);
+    expect(custom.toml.indexOf("profiles =")).toBeLessThan(custom.toml.indexOf("[buttons]"));
+    expect(custom.toml.indexOf("long_press_ms =")).toBeLessThan(custom.toml.indexOf("[buttons]"));
+
+    const zero = emitOmegaGConfig({ longPressMs: 0 });
+    expect(zero.warnings).toEqual([]);
+    expect(parseToml(zero.toml).long_press_ms).toBe(0);
+
+    const max = emitOmegaGConfig({ longPressMs: Number.MAX_SAFE_INTEGER });
+    expect(max.warnings).toEqual([]);
+    expect(parseToml(max.toml).long_press_ms).toBe(Number.MAX_SAFE_INTEGER);
+
+    for (const bad of [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      "750" as unknown as number,
+    ]) {
+      const result = emitOmegaGConfig({ longPressMs: bad });
+      expect(result.warnings).toEqual([
+        `long_press_ms must be an integer 0..${Number.MAX_SAFE_INTEGER}; using 750`,
+      ]);
+      expect(parseToml(result.toml).long_press_ms).toBe(750);
+    }
+  });
+
+  test("emits touchpad acceleration and validates gyro options", () => {
+    const off = emitOmegaGConfig({
+      touchpad: { enabled: true, sensitivity: 2.5, acceleration: false },
+    });
+    expect(off.warnings).toEqual([]);
+    expect(parseToml(off.toml).touchpad).toEqual({
+      enabled: true,
+      sensitivity: 2.5,
+      acceleration: false,
+    });
+
+    const badAccel = emitOmegaGConfig({
+      touchpad: { acceleration: "yes" as unknown as boolean },
+    });
+    expect(badAccel.warnings).toEqual(['invalid touchpad acceleration "yes"; using true']);
+    expect(parseToml(badAccel.toml).touchpad.acceleration).toBe(true);
+
+    const gyro = emitOmegaGConfig({
+      gyro: {
+        enabled: true,
+        sensitivity: 8.5,
+        deadZone: 2,
+        activate: "R1",
+        invertX: true,
+        invertY: true,
+      },
+    });
+    expect(gyro.warnings).toEqual([]);
+    expect(parseToml(gyro.toml).gyro).toEqual({
+      enabled: true,
+      sensitivity: 8.5,
+      dead_zone: 2.0,
+      activate: "r1",
+      invert_x: true,
+      invert_y: true,
+    });
+
+    const badGyro = emitOmegaGConfig({
+      gyro: {
+        enabled: "yes" as unknown as boolean,
+        sensitivity: 0,
+        deadZone: -1,
+        activate: "bogus",
+        invertX: 1 as unknown as boolean,
+        invertY: "no" as unknown as boolean,
+      },
+    });
+    expect(badGyro.warnings).toEqual([
+      'invalid gyro enabled "yes"; using false',
+      'invalid gyro sensitivity "0"; using 12.0',
+      'invalid gyro dead_zone "-1"; using 1.5',
+      'invalid gyro activate "bogus"; using ""',
+      'invalid gyro invert_x "1"; using false',
+      'invalid gyro invert_y "no"; using false',
+    ]);
+    expect(parseToml(badGyro.toml).gyro).toEqual({
+      enabled: false,
+      sensitivity: 12.0,
+      dead_zone: 1.5,
+      activate: "",
+      invert_x: false,
+      invert_y: false,
+    });
+
+    const nonFinite = emitOmegaGConfig({
+      gyro: { sensitivity: Number.POSITIVE_INFINITY, deadZone: Number.NaN },
+    });
+    expect(nonFinite.warnings).toEqual([
+      'invalid gyro sensitivity "Infinity"; using 12.0',
+      'invalid gyro dead_zone "NaN"; using 1.5',
+    ]);
+  });
+
+  test("validates optional tables and rejects schema violations", () => {
+    const parsed = parseToml(
+      emitOmegaGConfig({
+        prefix: "C-Space",
+        touchpad: { acceleration: false },
+        gyro: { sensitivity: 8.5, deadZone: 2, activate: "r1", invertX: true, invertY: true },
+      }).toml,
+    );
+    const full = {
+      ...parsed,
+      profile_lightbar: [[1, 2, 3], [4, 5, 6]],
+      profile_1: { cross: "enter" },
+      rumble: { on_profile_switch: true },
+      launchers: { review: { text: "Review the changes", enter: true } },
+      voice: { app_command: "/usr/bin/voice-app" },
+      codex_micro: {
+        enabled: true,
+        demo_mode: false,
+        codex_executable: "codex",
+        cwd: "/tmp/project",
+        request_timeout_ms: 15000,
+        reconnect_min_ms: 250,
+        reconnect_max_ms: 8000,
+        composer_limit: 16384,
+        voice_argv: ["stt"],
+        voice_timeout_ms: 30000,
+        voice_output_limit: 16384,
+        brightness: 70,
+        inactivity_seconds: 180,
+        analog_dead_zone: 48,
+        analog_hysteresis: 12,
+        source_policy: "recent",
+        custom_order: ["thread-1"],
+        commands: { x: "prompt" },
+        skills: { y: "skill" },
+        cardinal_actions: { up: "prompt" },
+      },
+    };
+    expect(validateOmegaGConfigObject(full)).toEqual({ ok: true, errors: [] });
+    expect(validateOmegaGConfigObject(null).ok).toBe(false);
+    expect(validateOmegaGConfigObject([]).ok).toBe(false);
+
+    const clone = (): Record<string, any> => structuredClone(parsed);
+    const reject = (mutate: (cfg: Record<string, any>) => void, needle?: string): void => {
+      const cfg = clone();
+      mutate(cfg);
+      const result = validateOmegaGConfigObject(cfg);
+      expect(result.ok).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      if (needle !== undefined) {
+        expect(result.errors.some((error) => error.includes(needle))).toBe(true);
+      }
+    };
+
+    reject((c) => delete c.buttons.cross, "cross");
+    reject((c) => (c.buttons.cross = 42), "buttons.cross");
+    reject((c) => (c.buttons.extra = "x"), "extra");
+    reject((c) => delete c.buttons, "buttons");
+    reject((c) => (c.extra = 1), "extra");
+    reject((c) => (c.profiles = 0), "profiles");
+    reject((c) => (c.profiles = 6), "profiles");
+    reject((c) => (c.long_press_ms = -1), "long_press_ms");
+    reject((c) => (c.long_press_ms = 1.5), "long_press_ms");
+    reject((c) => (c.profile_lightbar = [[1, 2]]), "profile_lightbar");
+    reject((c) => (c.profile_lightbar = [[1, 2, 256]]), "profile_lightbar");
+    reject((c) => (c.lightbar = { r: 1, g: 2 }), "lightbar");
+    reject((c) => (c.lightbar.r = 300), "lightbar.r");
+    reject((c) => (c.stick_mouse.dead_zone = 256), "stick_mouse.dead_zone");
+    reject((c) => (c.stick_mouse.sensitivity = "7"), "stick_mouse.sensitivity");
+    reject((c) => (c.stick_mouse.enabled = 1), "stick_mouse.enabled");
+    reject((c) => (c.scroll.horizontal = "yes"), "scroll.horizontal");
+    reject((c) => (c.scroll.dead_zone = 1.5), "scroll.dead_zone");
+    reject((c) => delete c.touchpad.acceleration, "touchpad.acceleration");
+    reject((c) => (c.touchpad.acceleration = "true"), "touchpad.acceleration");
+    reject((c) => (c.touchpad.sensitivity = Number.POSITIVE_INFINITY), "touchpad.sensitivity");
+    reject((c) => delete c.gyro.activate, "gyro.activate");
+    reject((c) => (c.gyro.activate = 5), "gyro.activate");
+    reject((c) => (c.gyro.sensitivity = "12"), "gyro.sensitivity");
+    reject((c) => (c.gyro.dead_zone = Number.NaN), "gyro.dead_zone");
+    reject((c) => (c.gyro.invert_x = "no"), "gyro.invert_x");
+    reject((c) => (c.tmux.auto_detect = "false"), "tmux.auto_detect");
+    reject((c) => (c.tmux.prefix = 5), "tmux.prefix");
+    reject((c) => (c.gyro.extra = true), "extra");
+    reject((c) => (c.profile_1 = { cross: 5 }), "profile_1.cross");
+    reject((c) => (c.profile_1 = { bogus: "x" }), "bogus");
+    reject((c) => (c.profile_1 = "bad"), "profile_1");
+    reject((c) => (c.rumble = { on_profile_switch: "yes" }), "rumble.on_profile_switch");
+    reject((c) => (c.rumble = { extra: true }), "extra");
+    reject((c) => (c.launchers = { a: { text: 5, enter: true } }), "launchers.a.text");
+    reject((c) => (c.launchers = { a: { bogus: true } }), "bogus");
+    reject((c) => (c.voice = { app_command: 5 }), "voice.app_command");
+    reject((c) => (c.voice = { extra: "" }), "extra");
+    reject((c) => (c.codex_micro = { brightness: 256 }), "codex_micro.brightness");
+    reject((c) => (c.codex_micro = { enabled: "yes" }), "codex_micro.enabled");
+    reject((c) => (c.codex_micro = { voice_argv: [1] }), "codex_micro.voice_argv");
+    reject((c) => (c.codex_micro = { commands: { a: 1 } }), "codex_micro.commands");
+    reject((c) => (c.codex_micro = { bogus: true }), "bogus");
+
+    const noPrefix = clone();
+    delete noPrefix.tmux.prefix;
+    expect(validateOmegaGConfigObject(noPrefix)).toEqual({ ok: true, errors: [] });
+  });
+
+  test("emitted prefixes are accepted by compiled omegag parse_combo when available", () => {
+    const prefixCheck = "/fast/scratch/ufotmux/instances/inst-09/l1/rust/prefix_check";
+    if (!existsSync(prefixCheck)) return;
+    const inputs = [
+      "C-Space", "C-b", "M-C-a", "C-M-b", "M-S-Left", "M-A", "M-&", "S-&", "M-{",
+      "C-[", "C-\\", "S-A", "M-C-b", "M-S-A", "M-!", "M-\"", "M-_", "S-!", "M-C-Space",
+      "C-Enter", "C-F1", "Ctrl+B",
+    ];
+    const emitted: string[] = [];
+    for (const input of inputs) {
+      const result = emitOmegaGConfig({ prefix: input });
+      expect(result.warnings).toEqual([]);
+      const prefix = parseToml(result.toml).tmux.prefix;
+      expect(typeof prefix).toBe("string");
+      emitted.push(prefix as string);
+    }
+    const proc = spawnSync(prefixCheck, emitted, { encoding: "utf8" });
+    expect(proc.status).toBe(0);
+    const lines = (proc.stdout ?? "").trim().split("\n");
+    expect(lines.length).toBe(emitted.length);
+    for (const line of lines) expect(line.startsWith("OK\t")).toBe(true);
   });
 });
 
@@ -512,6 +991,22 @@ describe("actions", () => {
       ["hold:mouse:left", "hold"],
       ["repeat:up", "repeat"],
       ["seq:ctrl+a ctrl+b", "seq"],
+      ["previous-window", "tmux-action"],
+      ["next-window", "tmux-action"],
+      ["new-window", "tmux-action"],
+      ["new-window -c ~", "tmux-action"],
+      ["new-window -c $HOME", "tmux-action"],
+      ["new-window -c /tmp", "tmux-action"],
+      ["kill-window", "tmux-action"],
+      ["copy-mode", "tmux-action"],
+      ["resize-pane -Z", "tmux-action"],
+      ["last-pane", "tmux-action"],
+      ["select-pane", "tmux-action"],
+      ["select-pane -t main:0 -U", "tmux-action"],
+      ["last-window", "tmux-action"],
+      ["detach-client", "tmux-action"],
+      ["split-window -h", "tmux-action"],
+      ["split-window -v", "tmux-action"],
       ["macro:\"/switch\" +enter ~15 -enter", "macro"],
       ["macro:+super ~5 +a ~5 -super ~5 -a", "macro"],
       ["macro:+enter ~0", "macro"],
@@ -570,6 +1065,8 @@ describe("actions", () => {
       "nosuchtoken",
       "C-+",
       "MouseDown1Pane",
+      "split-window -h -v",
+      "resize-pane -L 2",
     ];
     for (const value of invalid) {
       const result = validateOmegaGAction(value);

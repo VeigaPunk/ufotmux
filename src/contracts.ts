@@ -237,9 +237,17 @@ export interface OmegaGConfigOptions {
   prefix?: string | null;
   theme?: ThemeModel | null;
   profiles?: number;
+  longPressMs?: number;
   buttons?: Record<string, string>;
-  touchpad?: { enabled?: boolean; sensitivity?: number };
-  gyro?: { enabled?: boolean };
+  touchpad?: { enabled?: boolean; sensitivity?: number; acceleration?: boolean };
+  gyro?: {
+    enabled?: boolean;
+    sensitivity?: number;
+    deadZone?: number;
+    activate?: string;
+    invertX?: boolean;
+    invertY?: boolean;
+  };
   lightbar?: [number, number, number] | null;
 }
 
