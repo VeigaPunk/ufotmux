@@ -1,0 +1,18 @@
+# Canonical UFO-FSD fleet mission overlay (operator directive 2026-09-20).
+# Nightcall is the always-on mission shape: one self-iterating L1, WWKD plan,
+# sequential 32-256 lane waves, and an honest stop/continuation receipt.
+# Model delegation and cascades resolve only through the GLOBAL m_* alias table
+# in ~/.omp/agent/config.yml; this overlay carries no project route pins.
+# The dispatcher projects sighting.dispatch.maxConcurrentL2 (config/ufo.json)
+# into each L1's served snapshot of this overlay as task.maxConcurrency;
+# the 0 below is the substrate default for launches outside the dispatcher.
+extendedContext: true
+advisor:
+  enabled: true
+task:
+  maxConcurrency: 0
+retry:
+  modelFallback: true
+  waitForUsageReset: false
+  usageAwareFallback: false
+  fallbackRevertPolicy: never
