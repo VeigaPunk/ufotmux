@@ -7,7 +7,7 @@ import { TMUX_FACET_NAMES } from "../src/contracts.ts";
 import type { BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
 import { applyConfigToServer, normalizeBindingKey, planBindings, renderConfig } from "../src/bootstrap/index.ts";
 
-const SCRATCH_ROOT = "/fast/scratch/ufotmux/leads/bootstrap/tmp";
+const SCRATCH_ROOT = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux/leads/bootstrap/tmp";
 const LIVE_BINS = [
   {
     version: "3.4",
@@ -85,6 +85,28 @@ function tmuxEnv(tmpdir: string): Record<string, string> {
   return env;
 }
 
+async function withScratch<T>(
+  label: string,
+  fn: (ctx: { tmpdir: string; uid: number; tmuxDir: string; socket: string; socketFile: string }) => Promise<T>,
+): Promise<T> {
+  mkdirSync(SCRATCH_ROOT, { recursive: true });
+  const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `${label}-`));
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const tmuxDir = join(tmpdir, `tmux-${uid}`);
+  const socket = `bm-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    return await fn({ tmpdir, uid, tmuxDir, socket, socketFile: join(tmuxDir, socket) });
+  } finally {
+    rmSync(tmpdir, { recursive: true, force: true });
+  }
+}
+
+function expectScratchCleaned(ctx: { tmpdir: string; tmuxDir: string; socketFile: string }): void {
+  expect(existsSync(ctx.socketFile)).toBe(false);
+  expect(existsSync(ctx.tmuxDir)).toBe(false);
+  expect(readdirSync(ctx.tmpdir)).toEqual([]);
+}
+
 function makeCapabilities(
   version: { raw: string; major: number; minor: number; patch: number },
   supported: boolean,
@@ -139,7 +161,7 @@ describe("planBindings", () => {
     expect(plan.lines[0]).toMatch(/^#/);
     expect(plan.lines[0]).toContain("free");
     expect(plan.lines[0]).toContain("-r");
-    expect(plan.lines).toContain("unbind-key -a -T bettermux");
+    expect(plan.lines).toContain("unbind-key -a -q -T bettermux");
     expect(plan.lines).toContain("bind-key -T bettermux c new-window");
     expect(plan.lines).toContain('bind-key -T bettermux z "resize-pane -Z"');
     expect(plan.lines).toContain("bind-key -T bettermux v \"split-window -h\"");
@@ -168,7 +190,7 @@ describe("planBindings", () => {
     expect(plan.tableName).toBe("bm");
     expect(plan.entryKey).toBe("e");
     expect(plan.conflicts).toEqual([{ key: "b", command: "new-window" }]);
-    expect(plan.lines).toContain("unbind-key -a -T bm");
+    expect(plan.lines).toContain("unbind-key -a -q -T bm");
     expect(plan.lines).toContain("bind-key -T prefix e switch-client -T bm");
     expect(plan.lines.some((line) => line.startsWith("bind-key -T prefix b "))).toBe(false);
   });
@@ -190,7 +212,7 @@ describe("planBindings", () => {
       { key: "b", reason: "no free prefix-table candidate key available" },
     ]);
     expect(plan.lines.some((line) => line.startsWith("bind-key -T prefix"))).toBe(false);
-    expect(plan.lines).toContain("unbind-key -a -T bettermux");
+    expect(plan.lines).toContain("unbind-key -a -q -T bettermux");
     expect(plan.lines[0]).toContain("no free");
   });
 
@@ -228,7 +250,7 @@ describe("planBindings", () => {
   test("falls back safely for reserved or invalid table names", () => {
     const reserved = planBindings(makeDictionary([]), { tableName: "prefix" });
     expect(reserved.tableName).toBe("bettermux");
-    expect(reserved.lines).toContain("unbind-key -a -T bettermux");
+    expect(reserved.lines).toContain("unbind-key -a -q -T bettermux");
     expect(reserved.lines.some((line) => line.startsWith("unbind-key") && line.includes("prefix"))).toBe(false);
     expect(reserved.skipped).toEqual([
       { key: "tableName", reason: 'invalid or reserved table name "prefix"; using "bettermux"' },
@@ -270,7 +292,7 @@ describe("renderConfig", () => {
     expect(first.lines[1]).toContain("blink=steady");
     const optionIndex = first.conf.indexOf("set -g status-style bg=colour234,fg=colour250");
     const themeIndex = first.conf.indexOf("set -g pane-active-border-style fg=colour39");
-    const bindIndex = first.conf.indexOf("unbind-key -a -T bettermux");
+    const bindIndex = first.conf.indexOf("unbind-key -a -q -T bettermux");
     expect(optionIndex).toBeGreaterThan(0);
     expect(themeIndex).toBeGreaterThan(optionIndex);
     expect(bindIndex).toBeGreaterThan(themeIndex);
@@ -340,7 +362,7 @@ describe("applyConfigToServer validation", () => {
         bin: "tmux",
         socket: "bad/name",
         tmpdir,
-        conf: "unbind-key -a -T bettermux\n",
+        conf: "unbind-key -a -q -T bettermux\n",
       });
       expect(badSocket.ok).toBe(false);
       expect(badSocket.applied).toEqual([]);
@@ -350,7 +372,7 @@ describe("applyConfigToServer validation", () => {
         bin: "tmux",
         socket: "s".repeat(80),
         tmpdir,
-        conf: "unbind-key -a -T bettermux\n",
+        conf: "unbind-key -a -q -T bettermux\n",
       });
       expect(tooLong.ok).toBe(false);
       expect(tooLong.errors.join("\n")).toContain("socket path too long");
@@ -391,7 +413,7 @@ describe("applyConfigToServer validation", () => {
         bin: "tmux",
         socket,
         tmpdir,
-        conf: "unbind-key -a -T bettermux\n",
+        conf: "unbind-key -a -q -T bettermux\n",
       });
       expect(result.ok).toBe(false);
       expect(result.applied).toEqual([]);
@@ -430,6 +452,7 @@ for (const entry of LIVE_BINS) {
         optionLines: ["set -g status-style bg=colour234,fg=colour250"],
         themeLines: ["set -g pane-active-border-style fg=colour39"],
       });
+      expect(rendered.conf).toContain("unbind-key -a -q -T bettermux");
       expect(rendered.conf).toContain("bind-key -T prefix a switch-client -T bettermux");
 
       const result = await applyConfigToServer({
@@ -447,7 +470,8 @@ for (const entry of LIVE_BINS) {
       expect(result.applied).toContain("Escape");
 
       expect(existsSync(socketFile)).toBe(false);
-      expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
+      expect(readdirSync(tmpdir)).toEqual([]);
 
       const probe = spawnSync(entry.path, ["-L", socket, "has-session"], {
         env: tmuxEnv(tmpdir),
@@ -470,7 +494,7 @@ for (const entry of LIVE_BINS) {
     try {
       const conf = [
         "set -g definitely-not-a-tmux-option on",
-        "unbind-key -a -T bettermux",
+        "unbind-key -a -q -T bettermux",
         "bind-key -T bettermux c new-window",
       ].join("\n") + "\n";
       const result = await applyConfigToServer({
@@ -483,7 +507,8 @@ for (const entry of LIVE_BINS) {
       expect(result.ok).toBe(false);
       expect(result.errors.join("\n")).toContain("invalid option");
       expect(existsSync(socketFile)).toBe(false);
-      expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
+      expect(readdirSync(tmpdir)).toEqual([]);
       const probe = spawnSync(entry.path, ["-L", socket, "has-session"], {
         env: tmuxEnv(tmpdir),
         encoding: "utf8",
@@ -494,5 +519,130 @@ for (const entry of LIVE_BINS) {
     } finally {
       rmSync(tmpdir, { recursive: true, force: true });
     }
+  });
+
+  test(`applyConfigToServer verifies custom bindings and option readback skips set -gq/comments on tmux ${entry.version}`, async () => {
+    await withScratch(`custom-${entry.version.replace(".", "")}`, async (ctx) => {
+      const conf = [
+        "# set -g definitely-not-a-tmux-option on",
+        "set -gq definitely-not-a-tmux-option on",
+        "set -g status on # inline comment",
+        "unbind-key -a -q -T bettermux",
+        "bind-key -r -T bettermux Q kill-window",
+        'bind-key -T bettermux g "select-pane -L"',
+        'bind-key -T bettermux r "display-message \\"bettermux\\""',
+        "bind-key -T prefix a switch-client -T bettermux",
+      ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket: ctx.socket,
+        tmpdir: ctx.tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.errors).toEqual([]);
+      expect(result.ok).toBe(true);
+      expect(result.applied).toEqual(["Q", "g", "r"]);
+      expectScratchCleaned(ctx);
+    });
+  });
+
+  test(`applyConfigToServer rejects invalid option values via readback on tmux ${entry.version}`, async () => {
+    await withScratch(`optval-${entry.version.replace(".", "")}`, async (ctx) => {
+      const conf = [
+        "unbind-key -a -q -T bettermux",
+        "bind-key -T bettermux c new-window",
+        "bind-key -T prefix a switch-client -T bettermux",
+        "set -g history-limit abc",
+      ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket: ctx.socket,
+        tmpdir: ctx.tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.ok).toBe(false);
+      const joined = result.errors.join("\n");
+      expect(joined).toContain("invalid option");
+      expect(joined).toContain("history-limit");
+      expectScratchCleaned(ctx);
+    });
+  });
+
+  test(`applyConfigToServer rejects missing and mismatched prefix bindings on tmux ${entry.version}`, async () => {
+    await withScratch(`prefix-${entry.version.replace(".", "")}`, async (ctx) => {
+      const conf = [
+        "unbind-key -a -q -T bettermux",
+        "bind-key -T bettermux c new-window",
+        "bind-key -T prefix a switch-client -T bettermux",
+        "unbind-key -T prefix a",
+        "bind-key -T prefix b switch-client -T bettermux",
+        "bind-key -T prefix b display-message wrong",
+      ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket: ctx.socket,
+        tmpdir: ctx.tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.applied).toEqual(["c"]);
+      const joined = result.errors.join("\n");
+      expect(joined).toContain("prefix binding not applied: a");
+      expect(joined).toContain("prefix binding b: command mismatch");
+      expectScratchCleaned(ctx);
+    });
+  });
+
+  test(`applyConfigToServer rejects table command and repeat mismatches on tmux ${entry.version}`, async () => {
+    await withScratch(`table-${entry.version.replace(".", "")}`, async (ctx) => {
+      const conf = [
+        "unbind-key -a -q -T bettermux",
+        "bind-key -T bettermux c new-window",
+        "bind-key -T bettermux c kill-pane",
+        "bind-key -r -T bettermux Q kill-window",
+        "bind-key -T bettermux Q kill-window",
+      ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket: ctx.socket,
+        tmpdir: ctx.tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.applied).toEqual([]);
+      const joined = result.errors.join("\n");
+      expect(joined).toContain("binding bettermux c: command mismatch");
+      expect(joined).toContain("binding bettermux Q: repeat mismatch");
+      expectScratchCleaned(ctx);
+    });
+  });
+
+  test(`applyConfigToServer preserves a pre-existing tmux-uid directory on tmux ${entry.version}`, async () => {
+    await withScratch(`keep-${entry.version.replace(".", "")}`, async (ctx) => {
+      mkdirSync(ctx.tmuxDir, { recursive: true, mode: 0o700 });
+      const conf = [
+        "unbind-key -a -q -T bettermux",
+        "bind-key -T bettermux c new-window",
+        "bind-key -T prefix a switch-client -T bettermux",
+      ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket: ctx.socket,
+        tmpdir: ctx.tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.errors).toEqual([]);
+      expect(result.ok).toBe(true);
+      expect(result.applied).toEqual(["c"]);
+      expect(existsSync(ctx.socketFile)).toBe(false);
+      expect(existsSync(ctx.tmuxDir)).toBe(true);
+      expect(readdirSync(ctx.tmuxDir)).toEqual([]);
+      expect(readdirSync(ctx.tmpdir)).toEqual([`tmux-${ctx.uid}`]);
+    });
   });
 }

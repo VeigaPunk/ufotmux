@@ -200,8 +200,9 @@ function occupiedPrefixKeys(dictionary: DictionarySummary): Map<string, string> 
  * - When no candidate is free, `entryKey` is `""`, a skip note is recorded,
  *   and no prefix binding line is emitted.
  * - Table binding lines are emitted in order, preceded by the reset
- *   `unbind-key -a -T` so reloads are idempotent; keys not marked `repeat`
- *   execute once and reset the client back to the default table.
+ *   `unbind-key -a -q -T` so reloads are idempotent and fresh servers where
+ *   the custom table does not exist yet load cleanly; keys not marked
+ *   `repeat` execute once and reset the client back to the default table.
  */
 export function planBindings(dictionary: DictionarySummary, opts: PlanBindingsOptions = {}): BindingPlan {
   const conflicts: { key: string; command: string }[] = [];
@@ -263,7 +264,7 @@ export function planBindings(dictionary: DictionarySummary, opts: PlanBindingsOp
       `# bettermux bindings: key table "${tableName}"; no free prefix-table entry key available; custom tables reset to root unless -r`,
     );
   }
-  lines.push(`unbind-key -a -T ${tableName}`);
+  lines.push(`unbind-key -a -q -T ${tableName}`);
   for (const binding of bindings) {
     const repeatFlag = binding.repeat === true ? "-r " : "";
     lines.push(

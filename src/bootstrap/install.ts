@@ -1,13 +1,14 @@
 /**
  * Apply a rendered bettermux config to an isolated tmux server and verify the
- * result, cleaning up the server, socket, and temporary config in `finally`.
+ * result, cleaning up the server, socket, temporary config, and any empty
+ * `tmux-<uid>` directory created by this apply in `finally`.
  *
  * Never targets the user's default tmux server: every invocation passes an
  * explicit `-L <socket>` and an explicit `TMUX_TMPDIR`, and strips `TMUX`.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { InstallResult } from "../contracts.ts";
 import { normalizeBindingKey } from "./bindings.ts";
@@ -20,7 +21,7 @@ export interface ApplyConfigOptions {
   socket: string;
   /** Absolute scratch directory used as `TMUX_TMPDIR` (created with `mkdir -p`). */
   tmpdir: string;
-  /** Configuration text written to a temporary `.conf` file and loaded with `-f`. */
+  /** Configuration text written to a temporary `.conf` file and loaded once with `source-file`. */
   conf: string;
   /** Per-command timeout in milliseconds (default 5000). */
   timeoutMs?: number;
@@ -38,6 +39,17 @@ interface ParsedBind {
   key: string;
   repeat: boolean;
   command: string;
+}
+
+interface ExpectedBinding {
+  key: string;
+  command: string;
+  repeat: boolean;
+}
+
+interface ExpectedOption {
+  name: string;
+  value: string;
 }
 
 const SOCKET_RE = /^[A-Za-z0-9_-]+$/;
@@ -87,8 +99,12 @@ function runTmux(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs:
   return promise;
 }
 
-/** Split a tmux config/list-keys line into tokens, honoring quotes and backslash escapes. */
-function splitTmuxTokens(line: string): string[] {
+/**
+ * Split a tmux config/list-keys line into tokens, honoring quotes and backslash
+ * escapes. When `stopAtComment` is true, an unquoted `#` at token start begins
+ * a tmux config comment and the rest of the line is ignored.
+ */
+function splitTmuxTokens(line: string, stopAtComment = false): string[] {
   const tokens: string[] = [];
   let i = 0;
   const n = line.length;
@@ -124,6 +140,7 @@ function splitTmuxTokens(line: string): string[] {
         i += 2;
         continue;
       }
+      if (stopAtComment && token === "" && ch === "#") return tokens;
       if (/\s/.test(ch)) break;
       token += ch;
       i++;
@@ -185,6 +202,32 @@ function parseBindLine(line: string): ParsedBind | null {
   return { table, key, repeat, command };
 }
 
+/** Compare an expected binding with its live counterpart; returns null on match. */
+function compareBinding(entry: ExpectedBinding, live: ParsedBind | undefined): string | null {
+  if (live === undefined) return "not applied";
+  const expectedCommand = splitTmuxTokens(entry.command).join(" ");
+  const liveCommand = splitTmuxTokens(live.command).join(" ");
+  if (liveCommand !== expectedCommand) {
+    return `command mismatch (expected ${JSON.stringify(expectedCommand)}, got ${JSON.stringify(liveCommand)})`;
+  }
+  if (live.repeat !== entry.repeat) {
+    return `repeat mismatch (expected ${entry.repeat ? "-r" : "no -r"}, got ${live.repeat ? "-r" : "no -r"})`;
+  }
+  return null;
+}
+
+/** Index live bindings from `list-keys` output by normalized key. */
+function indexLiveBindings(stdout: string, table: string): Map<string, ParsedBind> {
+  const live = new Map<string, ParsedBind>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const parsed = parseBindLine(line);
+    if (parsed === null || parsed.table !== table) continue;
+    const normalized = normalizeBindingKey(parsed.key);
+    if (!live.has(normalized)) live.set(normalized, parsed);
+  }
+  return live;
+}
+
 /** Infer the custom key table used by a rendered config (defaults to `bettermux`). */
 function inferTableName(conf: string): string {
   for (const line of conf.split(/\r?\n/)) {
@@ -200,38 +243,57 @@ function inferTableName(conf: string): string {
 function collectExpectedBindings(
   conf: string,
   tableName: string,
-): { tableKeys: string[]; prefixEntries: { key: string; command: string }[] } {
-  const tableKeys: string[] = [];
+): { tableEntries: ExpectedBinding[]; prefixEntries: ExpectedBinding[] } {
+  const tableEntries: ExpectedBinding[] = [];
   const seenTableKeys = new Set<string>();
-  const prefixEntries: { key: string; command: string }[] = [];
+  const prefixEntries: ExpectedBinding[] = [];
   for (const line of conf.split(/\r?\n/)) {
     const parsed = parseBindLine(line);
     if (parsed === null) continue;
+    const entry: ExpectedBinding = { key: parsed.key, command: parsed.command, repeat: parsed.repeat };
     if (parsed.table === tableName) {
       const normalized = normalizeBindingKey(parsed.key);
       if (!seenTableKeys.has(normalized)) {
         seenTableKeys.add(normalized);
-        tableKeys.push(parsed.key);
+        tableEntries.push(entry);
       }
     } else if (parsed.table === "prefix") {
-      prefixEntries.push({ key: parsed.key, command: parsed.command });
+      prefixEntries.push(entry);
     }
   }
-  return { tableKeys, prefixEntries };
+  return { tableEntries, prefixEntries };
+}
+
+/** Collect exact `set -g <name> <value>` option assignments from a rendered config. */
+function collectExpectedOptions(conf: string): ExpectedOption[] {
+  const byName = new Map<string, string>();
+  for (const line of conf.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const tokens = splitTmuxTokens(trimmed, true);
+    if (tokens.length < 4) continue;
+    if (tokens[0] !== "set" || tokens[1] !== "-g") continue;
+    const name = tokens[2]!;
+    byName.set(name, tokens.slice(3).join(" "));
+  }
+  return [...byName.entries()].map(([name, value]) => ({ name, value }));
 }
 
 /**
- * Write `conf` to a temp file, start an isolated tmux server with `-f`, validate
- * the config via `source-file`, then verify the bettermux key table with
- * `list-keys -T <table>` (and verify any prefix entry binding with
- * `list-keys -T prefix <key>`).
+ * Write `conf` to a temp file, start an isolated tmux server with `-f /dev/null`,
+ * load the config once via `source-file`, verify every `set -g` option through
+ * `show-options -gv`, and verify the bettermux key table with
+ * `list-keys -T <table>` plus any prefix entry bindings against the full
+ * `list-keys -T prefix` table (commands and repeat flags compared token-wise).
  *
  * Validation failures (bad socket name, relative tmpdir, over-long socket path,
  * pre-existing socket, invalid bin) return `{ok: false, applied: [], errors: [...]}`
  * before any file or process is created. On success, `applied` lists the table
- * binding keys verified in the live server; `errors` lists non-zero exits,
- * error stderr, missing bindings, or cleanup failures. The server is killed and
- * checked dead, and the socket and temporary config file are unlinked in `finally`.
+ * binding keys verified in the live server in config order; `errors` lists
+ * non-zero exits, error stderr, option readback failures, missing or mismatched
+ * bindings, or cleanup failures. The server is killed and checked dead, the
+ * socket and temporary config file are unlinked, and an empty `tmux-<uid>`
+ * directory created by this apply is removed in `finally`.
  */
 export async function applyConfigToServer(input: ApplyConfigOptions): Promise<InstallResult> {
   const errors: string[] = [];
@@ -253,10 +315,11 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
   }
 
   const tmpdir = typeof input.tmpdir === "string" ? input.tmpdir : "";
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  const tmuxDir = join(tmpdir, `tmux-${uid}`);
   let socketPath = "";
   if (errors.length === 0) {
-    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-    socketPath = join(tmpdir, `tmux-${uid}`, input.socket);
+    socketPath = join(tmuxDir, input.socket);
     const bytes = Buffer.byteLength(socketPath, "utf8");
     if (bytes > MAX_SOCKET_PATH_BYTES) {
       errors.push(
@@ -271,6 +334,7 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
     return { ok: false, applied: [], errors };
   }
 
+  const tmuxDirExisted = existsSync(tmuxDir);
   const timeoutMs = typeof input.timeoutMs === "number" && input.timeoutMs > 0 ? input.timeoutMs : DEFAULT_TIMEOUT_MS;
   const env: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmpdir };
   delete env.TMUX;
@@ -278,6 +342,7 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
 
   const tableName = inferTableName(input.conf);
   const expected = collectExpectedBindings(input.conf, tableName);
+  const expectedOptions = collectExpectedOptions(input.conf);
   let confPath = "";
   let attemptedStart = false;
   let serverStarted = false;
@@ -291,7 +356,7 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
     attemptedStart = true;
     const start = await runTmux(
       input.bin,
-      ["-L", input.socket, "-f", confPath, "new-session", "-d", "-s", "bettermux-install"],
+      ["-L", input.socket, "-f", "/dev/null", "new-session", "-d", "-s", "bettermux-install"],
       env,
       timeoutMs,
     );
@@ -323,6 +388,27 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
         errors.push(`source-file stderr: ${trimOutput(validate.stderr)}`);
       }
 
+      for (const option of expectedOptions) {
+        const show = await runTmux(
+          input.bin,
+          ["-L", input.socket, "show-options", "-gv", option.name],
+          env,
+          timeoutMs,
+        );
+        if (show.failure !== null) {
+          errors.push(`option ${option.name}: invalid option (${show.failure})`);
+        } else if (show.code !== 0) {
+          const detail = trimOutput(show.stderr) || trimOutput(show.stdout) || "no stderr";
+          errors.push(`option ${option.name}: invalid option (show-options exited ${show.code}: ${detail})`);
+        } else if (show.stderr.trim() !== "" && ERROR_TEXT_RE.test(show.stderr)) {
+          errors.push(`option ${option.name}: invalid option (stderr: ${trimOutput(show.stderr)})`);
+        } else if (show.stdout.trim() !== option.value) {
+          errors.push(
+            `option ${option.name}: invalid option value (expected ${JSON.stringify(option.value)}, got ${JSON.stringify(show.stdout.trim())})`,
+          );
+        }
+      }
+
       const list = await runTmux(input.bin, ["-L", input.socket, "list-keys", "-T", tableName], env, timeoutMs);
       if (list.failure !== null) {
         errors.push(`list-keys: ${list.failure}`);
@@ -334,44 +420,73 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
         errors.push(`list-keys stderr: ${trimOutput(list.stderr)}`);
       }
 
-      const liveKeys = new Map<string, string>();
-      let liveCount = 0;
-      for (const line of list.stdout.split(/\r?\n/)) {
-        const parsed = parseBindLine(line);
-        if (parsed === null || parsed.table !== tableName) continue;
-        liveCount++;
-        const normalized = normalizeBindingKey(parsed.key);
-        if (!liveKeys.has(normalized)) liveKeys.set(normalized, parsed.key);
+      let liveKeys = indexLiveBindings(list.stdout, tableName);
+      if (
+        list.failure === null &&
+        list.code === 0 &&
+        list.stdout.trim() === "" &&
+        expected.tableEntries.length > 0
+      ) {
+        // tmux 3.7 omits output for `list-keys -T <table>` when the table has a single binding.
+        const all = await runTmux(input.bin, ["-L", input.socket, "list-keys"], env, timeoutMs);
+        if (all.failure !== null) {
+          errors.push(`list-keys: ${all.failure}`);
+        }
+        if (all.code !== null && all.code !== 0) {
+          errors.push(`list-keys exited ${all.code}: ${trimOutput(all.stderr) || "no stderr"}`);
+        }
+        if (all.stderr.trim() !== "" && ERROR_TEXT_RE.test(all.stderr)) {
+          errors.push(`list-keys stderr: ${trimOutput(all.stderr)}`);
+        }
+        liveKeys = indexLiveBindings(all.stdout, tableName);
       }
+      const liveCount = liveKeys.size;
       if (liveCount === 0) {
         errors.push(`list-keys -T ${tableName}: table has no bindings after apply`);
       }
-      for (const key of expected.tableKeys) {
-        if (liveKeys.has(normalizeBindingKey(key))) {
-          applied.push(key);
+      for (const entry of expected.tableEntries) {
+        const live = liveKeys.get(normalizeBindingKey(entry.key));
+        const problem = compareBinding(entry, live);
+        if (problem === null) {
+          applied.push(entry.key);
+        } else if (problem === "not applied") {
+          errors.push(`binding not applied: ${tableName} ${entry.key}`);
         } else {
-          errors.push(`binding not applied: ${tableName} ${key}`);
+          errors.push(`binding ${tableName} ${entry.key}: ${problem}`);
         }
       }
-      if (expected.tableKeys.length === 0 && liveCount > 0) {
-        for (const key of liveKeys.values()) applied.push(key);
+      if (expected.tableEntries.length === 0 && liveCount > 0) {
+        for (const parsed of liveKeys.values()) applied.push(parsed.key);
       }
 
-      for (const entry of expected.prefixEntries) {
-        const check = await runTmux(
+      if (expected.prefixEntries.length > 0) {
+        const prefixList = await runTmux(
           input.bin,
-          ["-L", input.socket, "list-keys", "-T", "prefix", entry.key],
+          ["-L", input.socket, "list-keys", "-T", "prefix"],
           env,
           timeoutMs,
         );
-        if (check.failure !== null) {
-          errors.push(`prefix entry ${entry.key}: ${check.failure}`);
-        } else if (check.code !== null && check.code !== 0) {
+        if (prefixList.failure !== null) {
+          errors.push(`list-keys -T prefix: ${prefixList.failure}`);
+        }
+        if (prefixList.code !== null && prefixList.code !== 0) {
           errors.push(
-            `prefix binding not applied: ${entry.key}${check.stderr.trim() ? ` (${trimOutput(check.stderr)})` : ""}`,
+            `list-keys -T prefix exited ${prefixList.code}: ${trimOutput(prefixList.stderr) || "no stderr"}`,
           );
-        } else if (check.stderr.trim() !== "" && ERROR_TEXT_RE.test(check.stderr)) {
-          errors.push(`prefix entry ${entry.key} stderr: ${trimOutput(check.stderr)}`);
+        }
+        if (prefixList.stderr.trim() !== "" && ERROR_TEXT_RE.test(prefixList.stderr)) {
+          errors.push(`list-keys -T prefix stderr: ${trimOutput(prefixList.stderr)}`);
+        }
+        const livePrefix = indexLiveBindings(prefixList.stdout, "prefix");
+        for (const entry of expected.prefixEntries) {
+          const live = livePrefix.get(normalizeBindingKey(entry.key));
+          const problem = compareBinding(entry, live);
+          if (problem === null) continue;
+          if (problem === "not applied") {
+            errors.push(`prefix binding not applied: ${entry.key}`);
+          } else {
+            errors.push(`prefix binding ${entry.key}: ${problem}`);
+          }
         }
       }
 
@@ -397,15 +512,17 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
         } else if (kill.stderr.trim() !== "" && ERROR_TEXT_RE.test(kill.stderr)) {
           errors.push(`kill-server stderr: ${trimOutput(kill.stderr)}`);
         }
-        const alive = await runTmux(
-          input.bin,
-          ["-L", input.socket, "has-session"],
-          env,
-          Math.min(timeoutMs, 3000),
-        );
-        if (alive.failure === null && alive.code === 0) {
-          errors.push("server still running after kill-server");
-        }
+      }
+      const alive = await runTmux(
+        input.bin,
+        ["-L", input.socket, "has-session"],
+        env,
+        Math.min(timeoutMs, 3000),
+      );
+      if (alive.failure !== null) {
+        if (serverStarted) errors.push(`has-session: ${alive.failure}`);
+      } else if (alive.code === 0) {
+        errors.push("server still running after kill-server");
       }
     }
     try {
@@ -421,6 +538,16 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
           errors.push(`cleanup config failed: ${(error as Error).message}`);
+        }
+      }
+    }
+    if (attemptedStart && !tmuxDirExisted) {
+      try {
+        rmdirSync(tmuxDir);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTEMPTY") {
+          errors.push(`cleanup tmux dir failed: ${(error as Error).message}`);
         }
       }
     }
