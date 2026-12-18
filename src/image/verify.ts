@@ -183,9 +183,10 @@ export async function verifyGeneratedImage(input: VerifyGeneratedImageInput): Pr
       const r = rgba[offset] ?? 0;
       const g = rgba[offset + 1] ?? 0;
       const b = rgba[offset + 2] ?? 0;
+      const a = rgba[offset + 3] ?? 0;
       const delta = maxChannelDelta([r, g, b], target);
       if (delta > maxDelta) maxDelta = delta;
-      if (delta <= tolerance) inTolerance += 1;
+      if (delta <= tolerance && a === 255) inTolerance += 1;
       sumR += r;
       sumG += g;
       sumB += b;
@@ -199,7 +200,7 @@ export async function verifyGeneratedImage(input: VerifyGeneratedImageInput): Pr
     push(
       "coverage",
       coverage >= MIN_COVERAGE,
-      `inToleranceFraction=${coverage} threshold=${MIN_COVERAGE} maxChannelDelta=${maxDelta} tolerance=${tolerance}`,
+      `inToleranceFraction=${coverage} threshold=${MIN_COVERAGE} maxChannelDelta=${maxDelta} tolerance=${tolerance} (opaque alpha=255 required)`,
     );
     const meanDelta = maxChannelDelta(mean, target);
     push(

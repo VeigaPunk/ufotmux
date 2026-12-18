@@ -3,16 +3,17 @@
  * Verify a generated PNG and its opdomp sidecar.
  *
  *   bun scripts/verify-image.ts --png <path> [--sidecar <path>] --color <rrggbb>
- *       [--tolerance 32] [--json]
+ *       [--tolerance 32] [--width N] [--height N] [--model M] [--prompt TEXT]
+ *       [--json]
  *
  * Exit codes: 0 = all checks pass, 1 = verification failed, 2 = usage/path error.
  */
 import { stat } from "node:fs/promises";
-import type { ImageVerifyResult } from "../src/contracts.ts";
-import { verifyGeneratedImage } from "../src/image/verify.ts";
+import type { ImageExpected, ImageVerifyResult } from "../src/contracts.ts";
+import { verifyGeneratedImage, type VerifyGeneratedImageInput } from "../src/image/verify.ts";
 
 const USAGE =
-  "Usage: bun scripts/verify-image.ts --png <path> [--sidecar <path>] --color <rrggbb> [--tolerance 32] [--json]";
+  "Usage: bun scripts/verify-image.ts --png <path> [--sidecar <path>] --color <rrggbb> [--tolerance 32] [--width N] [--height N] [--model M] [--prompt TEXT] [--json]";
 
 /** Parsed CLI options. */
 export interface CliOptions {
@@ -21,6 +22,23 @@ export interface CliOptions {
   color: [number, number, number];
   tolerance: number;
   json: boolean;
+  width?: number;
+  height?: number;
+  model?: string;
+  prompt?: string;
+}
+
+type ParsedDimension = { ok: true; value: number } | { ok: false; error: string };
+
+function parseDimension(flag: string, raw: string): ParsedDimension {
+  if (!/^\d+$/.test(raw)) {
+    return { ok: false, error: `invalid ${flag} value: ${raw} (expected positive integer)` };
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    return { ok: false, error: `invalid ${flag} value: ${raw} (expected positive integer)` };
+  }
+  return { ok: true, value };
 }
 
 /** Result of strict argument parsing. */
@@ -34,6 +52,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCli {
     "--sidecar": true,
     "--color": true,
     "--tolerance": true,
+    "--width": true,
+    "--height": true,
+    "--model": true,
+    "--prompt": true,
   };
   let json = false;
 
@@ -86,9 +108,31 @@ export function parseCliArgs(argv: readonly string[]): ParsedCli {
     }
   }
 
+  let width: number | undefined;
+  const widthArg = values.get("--width");
+  if (widthArg !== undefined) {
+    const parsed = parseDimension("--width", widthArg);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    width = parsed.value;
+  }
+
+  let height: number | undefined;
+  const heightArg = values.get("--height");
+  if (heightArg !== undefined) {
+    const parsed = parseDimension("--height", heightArg);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    height = parsed.value;
+  }
+
   const options: CliOptions = { pngPath, color, tolerance, json };
   const sidecarPath = values.get("--sidecar");
   if (sidecarPath !== undefined) options.sidecarPath = sidecarPath;
+  if (width !== undefined) options.width = width;
+  if (height !== undefined) options.height = height;
+  const model = values.get("--model");
+  if (model !== undefined) options.model = model;
+  const prompt = values.get("--prompt");
+  if (prompt !== undefined) options.prompt = prompt;
   return { ok: true, options };
 }
 
@@ -143,11 +187,14 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
 
   try {
-    const result = await verifyGeneratedImage({
-      pngPath: options.pngPath,
-      sidecarPath: options.sidecarPath,
-      expected: { color: options.color, tolerance: options.tolerance },
-    });
+    const expected: ImageExpected = { color: options.color, tolerance: options.tolerance };
+    if (options.model !== undefined) expected.model = options.model;
+    if (options.prompt !== undefined) expected.prompt = options.prompt;
+    const input: VerifyGeneratedImageInput = { pngPath: options.pngPath, expected };
+    if (options.sidecarPath !== undefined) input.sidecarPath = options.sidecarPath;
+    if (options.width !== undefined) input.width = options.width;
+    if (options.height !== undefined) input.height = options.height;
+    const result = await verifyGeneratedImage(input);
     console.log(options.json ? JSON.stringify(result, null, 2) : formatSummary(options.pngPath, result));
     return result.ok ? 0 : 1;
   } catch (error) {

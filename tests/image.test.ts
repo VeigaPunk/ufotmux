@@ -46,6 +46,7 @@ let boundary33Path = "";
 let coveragePath = "";
 let smallRedPath = "";
 let alphaBadPath = "";
+let alphaHolePath = "";
 
 function sha256Hex(data: Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
@@ -88,7 +89,9 @@ function makeSidecar(pngPath: string, bytes: Buffer, width: number, height: numb
       references: [],
       aspect_ratio: "1:1",
       resolution: "1K",
+      quality: "low",
       output_format: "png",
+      parameters: { complexity: "low", n: 1 },
     },
     provider_task_id: "mit_abc123def456",
     output: {
@@ -214,6 +217,9 @@ beforeAll(async () => {
     x === 512 && y === 512 ? [255, 0, 0, 254] : [255, 0, 0, 255],
   );
   alphaBadPath = (await writePair("alpha-bad.png", alphaBadBytes, 1024, 1024)).pngPath;
+
+  const alphaHoleBytes = makeImage(1024, 1024, (x) => (x < 60 ? [255, 0, 0, 0] : [255, 0, 0, 255]));
+  alphaHolePath = (await writePair("alpha-hole.png", alphaHoleBytes, 1024, 1024)).pngPath;
 });
 
 afterAll(async () => {
@@ -324,11 +330,24 @@ describe("verifySidecar", () => {
         (s) => (s.request.duration_seconds = 5),
         "sidecar.request.duration_seconds",
       ],
+      [
+        "request.negative_prompt",
+        (s) => (s.request.negative_prompt = "text, border"),
+        "sidecar.request.negative_prompt",
+      ],
+      ["request.width", (s) => (s.request.width = 1024), "sidecar.request.width"],
+      ["request.height", (s) => (s.request.height = 1024), "sidecar.request.height"],
+      ["request.aspect_ratio", (s) => (s.request.aspect_ratio = "16:9"), "sidecar.request.aspect_ratio"],
+      ["request.resolution", (s) => (s.request.resolution = "2K"), "sidecar.request.resolution"],
+      ["request.quality", (s) => (s.request.quality = "high"), "sidecar.request.quality"],
+      ["request.output_format", (s) => (s.request.output_format = "jpeg"), "sidecar.request.output_format"],
+      ["request.parameters non-object", (s) => (s.request.parameters = "flat"), "sidecar.request.parameters"],
       ["provider_task_id", (s) => (s.provider_task_id = "task_123"), "sidecar.provider_task_id"],
       ["provider_task_id null", (s) => (s.provider_task_id = null), "sidecar.provider_task_id"],
       ["output.name", (s) => (s.output.name = "other.png"), "sidecar.output.name"],
       ["output.sha256 altered", (s) => (s.output.sha256 = "0".repeat(64)), "sidecar.output.sha256"],
       ["output.bytes altered", (s) => (s.output.bytes = s.output.bytes + 1), "sidecar.output.bytes"],
+      ["output.bytes zero", (s) => (s.output.bytes = 0), "sidecar.output.bytes"],
       ["output.width altered", (s) => (s.output.width = 512), "sidecar.output.width"],
       ["output.height altered", (s) => (s.output.height = 2048), "sidecar.output.height"],
       [
@@ -360,6 +379,14 @@ describe("verifySidecar", () => {
         },
         "sidecar.timestamps_order",
       ],
+      [
+        "duration bound",
+        (s) => {
+          s.started_at = "2026-12-18T10:00:00Z";
+          s.finished_at = "2026-12-18T10:06:00Z";
+        },
+        "sidecar.duration_bound",
+      ],
       ["request missing", (s) => (s.request = null), "sidecar.request.references"],
     ];
 
@@ -390,6 +417,42 @@ describe("verifySidecar", () => {
       expected: { prompt: RED_PROMPT },
     });
     expect(equalResult.ok).toBe(true);
+  });
+
+  test("requires a trailing newline and tolerates omitted optional request fields", async () => {
+    const noNewline = makeSidecar(noisyRedPath, noisyRedBytes, 1024, 1024);
+    const noNewlinePath = join(tmpDir, "no-newline.generation.json");
+    await writeFile(noNewlinePath, JSON.stringify(noNewline, null, 2));
+    const noNewlineResult = await verifySidecar({
+      sidecarPath: noNewlinePath,
+      pngPath: noisyRedPath,
+      expected: { prompt: RED_PROMPT },
+    });
+    expect(noNewlineResult.ok).toBe(false);
+    const noNewlineChecks = makeCheckMap(noNewlineResult.checks);
+    expect(noNewlineChecks.get("sidecar.trailing_newline")?.ok).toBe(false);
+    expect(noNewlineChecks.get("sidecar.request.quality")?.ok).toBe(true);
+
+    const legacy = makeSidecar(noisyRedPath, noisyRedBytes, 1024, 1024);
+    delete legacy.request.aspect_ratio;
+    delete legacy.request.resolution;
+    delete legacy.request.quality;
+    delete legacy.request.output_format;
+    delete legacy.request.parameters;
+    const legacyPath = join(tmpDir, "legacy-no-options.generation.json");
+    await writeFile(legacyPath, `${JSON.stringify(legacy, null, 2)}\n`);
+    const legacyResult = await verifySidecar({
+      sidecarPath: legacyPath,
+      pngPath: noisyRedPath,
+      expected: { prompt: RED_PROMPT },
+    });
+    expect(legacyResult.ok).toBe(true);
+    const legacyNames = new Set(legacyResult.checks.map((check) => check.name));
+    expect(legacyNames.has("sidecar.request.aspect_ratio")).toBe(false);
+    expect(legacyNames.has("sidecar.request.resolution")).toBe(false);
+    expect(legacyNames.has("sidecar.request.quality")).toBe(false);
+    expect(legacyNames.has("sidecar.request.output_format")).toBe(false);
+    expect(legacyNames.has("sidecar.request.parameters")).toBe(false);
   });
 
   test("malformed JSON and unreadable sidecars fail without throwing", async () => {
@@ -449,6 +512,23 @@ describe("verifyGeneratedImage", () => {
     });
     expect(result.ok).toBe(true);
     expect(result.metrics.center).toEqual(pngApi.readPngPixel(noisyRedBytes, 512, 512).rgba);
+  });
+
+  test("encodePng strips ancillary caBX chunks without mutating source bytes", () => {
+    const caBXData = Buffer.from(Array.from({ length: 64 }, (_, index) => (index * 17 + 3) % 256));
+    const withCaBX = insertAncillaryChunk(noisyRedBytes, "caBX", caBXData);
+    expect(chunkTypes(withCaBX)).toContain("caBX");
+    const sourceBefore = Buffer.from(withCaBX);
+    const sourceShaBefore = sha256Hex(withCaBX);
+    const decoded = pngApi.readPng(withCaBX);
+    const rgbaBefore = Buffer.from(decoded.rgba);
+    const expectedCenter = pngApi.readPngPixel(noisyRedBytes, 512, 512).rgba;
+    const encoded = pngApi.encodePng({ width: decoded.width, height: decoded.height, rgba: decoded.rgba });
+    expect(chunkTypes(encoded)).toEqual(["IHDR", "IDAT", "IEND"]);
+    expect(pngApi.readPngPixel(encoded, 512, 512).rgba).toEqual(expectedCenter);
+    expect(decoded.rgba.equals(rgbaBefore)).toBe(true);
+    expect(sha256Hex(withCaBX)).toBe(sourceShaBefore);
+    expect(withCaBX.equals(sourceBefore)).toBe(true);
   });
 
   test("flat green fails for a red target and passes for a green target", async () => {
@@ -540,6 +620,35 @@ describe("verifyGeneratedImage", () => {
     expect(makeCheckMap(result.checks).get("pixel[512,512]")?.ok).toBe(false);
     expect(makeCheckMap(result.checks).get("coverage")?.ok).toBe(true);
     expect(makeCheckMap(result.checks).get("mean")?.ok).toBe(true);
+  });
+
+  test("non-opaque pixels outside sample points fail coverage while mean stays within tolerance", async () => {
+    const result = await verifyGeneratedImage({
+      pngPath: alphaHolePath,
+      expected: { color: [255, 0, 0], tolerance: 32 },
+    });
+    expect(result.ok).toBe(false);
+    const checks = makeCheckMap(result.checks);
+    expect(checks.get("coverage")?.ok).toBe(false);
+    expect(checks.get("mean")?.ok).toBe(true);
+    expect(checks.get("coverage")?.detail).toContain("opaque");
+    for (const check of result.checks) {
+      if (check.name.startsWith("pixel[")) expect(check.ok).toBe(true);
+    }
+    expect(result.metrics.inToleranceFraction).toBeCloseTo((1024 * 1024 - 60 * 1024) / (1024 * 1024), 10);
+  });
+
+  test("passes a 512x512 frame when expected dimensions are supplied", async () => {
+    const result = await verifyGeneratedImage({
+      pngPath: smallRedPath,
+      width: 512,
+      height: 512,
+      expected: { color: [255, 0, 0], tolerance: 32 },
+    });
+    expect(result.ok).toBe(true);
+    expect(makeCheckMap(result.checks).get("image.dimensions")?.ok).toBe(true);
+    expect(result.metrics.width).toBe(512);
+    expect(result.metrics.height).toBe(512);
   });
 
   test("missing sidecar and malformed JSON sidecar fail cleanly", async () => {
@@ -692,6 +801,7 @@ describe("prior generated artifacts", () => {
     center: [number, number, number];
     hasCaBX: boolean;
     expectedSha256?: string;
+    exactCenter?: Rgba;
   }> = [
     {
       pngPath: join(PRIOR_DIR, "red-1024.png"),
@@ -714,6 +824,7 @@ describe("prior generated artifacts", () => {
       center: [246, 2, 3],
       hasCaBX: true,
       expectedSha256: "af7b30646793e1fd8c3b28a594e2b6480f7a82127dc6793b5f6be1d90e1ba8d1",
+      exactCenter: [246, 2, 3, 255],
     },
   ];
 
@@ -724,10 +835,22 @@ describe("prior generated artifacts", () => {
     const priorTest = present ? test : test.skip;
     priorTest(`verifies prior artifact ${prior.label}`, async () => {
       const bytes = await readFile(pngPath);
+      const shaBefore = sha256Hex(bytes);
       const decoded = pngApi.readPng(bytes);
       expect(decoded.width).toBe(1024);
       expect(decoded.height).toBe(1024);
-      if (prior.hasCaBX) expect(chunkTypes(bytes)).toContain("caBX");
+      if (prior.hasCaBX) {
+        expect(chunkTypes(bytes)).toContain("caBX");
+        const reencoded = pngApi.encodePng({
+          width: decoded.width,
+          height: decoded.height,
+          rgba: decoded.rgba,
+        });
+        expect(chunkTypes(reencoded)).not.toContain("caBX");
+      }
+      if (prior.exactCenter !== undefined) {
+        expect(pngApi.readPngPixel(bytes, 512, 512).rgba).toEqual(prior.exactCenter);
+      }
       const result = await verifyGeneratedImage({
         pngPath,
         sidecarPath,
@@ -741,20 +864,36 @@ describe("prior generated artifacts", () => {
         expect(Math.abs((result.metrics.center?.[channel] ?? 0) - prior.center[channel]!)).toBeLessThanOrEqual(4);
       }
       expect(result.metrics.center?.[3]).toBe(255);
+      if (prior.exactCenter !== undefined) {
+        expect(result.metrics.center).toEqual(prior.exactCenter);
+      }
       if (prior.expectedSha256 !== undefined) {
         expect(result.metrics.sha256).toBe(prior.expectedSha256);
+        expect(shaBefore).toBe(prior.expectedSha256);
       }
+      expect(sha256Hex(await readFile(pngPath))).toBe(shaBefore);
     });
   }
 
   const appleTest = existsSync(APPLE_FIXTURE) ? test : test.skip;
   appleTest("decodes real C2PA fixture apple.png", async () => {
     const bytes = await readFile(APPLE_FIXTURE);
+    const shaBefore = sha256Hex(bytes);
     expect(bytes.length).toBe(1_400_083);
     expect(chunkTypes(bytes)).toContain("caBX");
     const decoded = pngApi.readPng(bytes);
     expect(decoded.width).toBe(1024);
     expect(decoded.height).toBe(1024);
+    const rgbaBefore = Buffer.from(decoded.rgba);
+    const reencoded = pngApi.encodePng({
+      width: decoded.width,
+      height: decoded.height,
+      rgba: decoded.rgba,
+    });
+    expect(chunkTypes(reencoded)).not.toContain("caBX");
+    expect(decoded.rgba.equals(rgbaBefore)).toBe(true);
+    expect(pngApi.readPngPixel(reencoded, 512, 512).rgba).toEqual([199, 9, 4, 255]);
     expect(pngApi.readPngPixel(bytes, 512, 512).rgba).toEqual([199, 9, 4, 255]);
+    expect(sha256Hex(await readFile(APPLE_FIXTURE))).toBe(shaBefore);
   });
 });

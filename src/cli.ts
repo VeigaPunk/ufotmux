@@ -3,8 +3,9 @@
  * together; slices stay independent and are composed here.
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { SpatialActionTarget, SpatialSnapshot, TmuxCapabilities } from "./contracts.ts";
+import type { ImageExpected, SpatialActionTarget, SpatialSnapshot, TmuxCapabilities } from "./contracts.ts";
 import { extraOptionLines } from "./assemble.ts";
 import {
   deriveCapabilities,
@@ -19,7 +20,7 @@ import { applyConfigToServer, renderConfig } from "./bootstrap/index.ts";
 import { snapshotFromFixture } from "./spatial/index.ts";
 import { actionsForSnapshot, formatTmuxArgv } from "./spatial/actions.ts";
 import { emitOmegaGConfig, validateOmegaGAction } from "./omegag/index.ts";
-import { verifyGeneratedImage } from "./image/index.ts";
+import { verifyGeneratedImage, type VerifyGeneratedImageInput } from "./image/index.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
@@ -84,6 +85,28 @@ function parseColorTriple(text: string): [number, number, number] {
     Number.parseInt(hex.slice(2, 4), 16),
     Number.parseInt(hex.slice(4, 6), 16),
   ];
+}
+
+function parsePositiveIntegerFlag(flag: string, text: string): number {
+  if (!/^\d+$/.test(text)) {
+    throw new UsageError(`${flag} must be a positive integer, got ${JSON.stringify(text)}`);
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new UsageError(`${flag} must be a positive integer, got ${JSON.stringify(text)}`);
+  }
+  return value;
+}
+
+function parseToleranceFlag(text: string): number {
+  if (!/^\d+$/.test(text)) {
+    throw new UsageError(`--tolerance must be an integer 0-255, got ${JSON.stringify(text)}`);
+  }
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 0 || value > 255) {
+    throw new UsageError(`--tolerance must be an integer 0-255, got ${JSON.stringify(text)}`);
+  }
+  return value;
 }
 
 async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise<{ caps: TmuxCapabilities; cleaned?: boolean }> {
@@ -262,18 +285,36 @@ async function commandOmegaG(argv: string[], io: CliIO): Promise<number> {
 }
 
 async function commandVerifyImage(argv: string[], io: CliIO): Promise<number> {
+  if (argv.length === 1 && (argv[0] === "--help" || argv[0] === "-h")) {
+    io.stdout(USAGE);
+    return 0;
+  }
   const parsed = parseArgs(argv, ["png", "sidecar", "color", "tolerance", "width", "height", "model", "prompt"], ["json"]);
+  if (parsed.positionals.length > 0) {
+    throw new UsageError(`unexpected argument: ${parsed.positionals[0]}`);
+  }
   const pngPath = parsed.flags.png;
   if (pngPath === undefined) throw new UsageError("--png <path> is required");
   const color = parseColorTriple(parsed.flags.color ?? "ff0000");
-  const tolerance = parsed.flags.tolerance !== undefined ? Number(parsed.flags.tolerance) : undefined;
-  const result = await verifyGeneratedImage({
-    pngPath,
-    sidecarPath: parsed.flags.sidecar,
-    expected: { color, tolerance, model: parsed.flags.model, prompt: parsed.flags.prompt },
-    width: parsed.flags.width !== undefined ? Number(parsed.flags.width) : undefined,
-    height: parsed.flags.height !== undefined ? Number(parsed.flags.height) : undefined,
-  });
+  const expected: ImageExpected = { color };
+  if (parsed.flags.tolerance !== undefined) expected.tolerance = parseToleranceFlag(parsed.flags.tolerance);
+  if (parsed.flags.model !== undefined) expected.model = parsed.flags.model;
+  if (parsed.flags.prompt !== undefined) expected.prompt = parsed.flags.prompt;
+  const input: VerifyGeneratedImageInput = { pngPath, expected };
+  if (parsed.flags.sidecar !== undefined) input.sidecarPath = parsed.flags.sidecar;
+  if (parsed.flags.width !== undefined) input.width = parsePositiveIntegerFlag("--width", parsed.flags.width);
+  if (parsed.flags.height !== undefined) input.height = parsePositiveIntegerFlag("--height", parsed.flags.height);
+
+  try {
+    const info = await stat(pngPath);
+    if (!info.isFile()) throw new Error("not a regular file");
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    io.stderr(`bettermux: PNG not found: ${pngPath} (${reason})`);
+    return 2;
+  }
+
+  const result = await verifyGeneratedImage(input);
   if (parsed.booleans.has("json")) io.stdout(JSON.stringify(result, null, 2));
   else {
     for (const check of result.checks) io.stdout(`${check.ok ? "PASS" : "FAIL"} ${check.name}: ${check.detail}`);
@@ -346,7 +387,7 @@ Commands:
             [--out FILE] [--apply --tmpdir DIR --socket NAME] [--entry-key K] [--table-name T] [--json]
   spatial  --fixture <hex-file> [--session S] [--window W] [--window-ms N] [--copy-mode] [--json]
   omegag   <colour> | --image PNG [--prefix C-Space] [--out FILE] [--json]
-  verify-image --png FILE [--sidecar FILE] --color rrggbb [--tolerance 32] [--json]
+  verify-image --png FILE [--sidecar FILE] --color rrggbb [--tolerance 32] [--width N] [--height N] [--model M] [--prompt TEXT] [--json]
   verify-autoresearch --summary FILE [--commits-from DIR] [--json] |
             --kind colour|decode --dir DIR --iterations N --max-seconds N --model @m_flash [--json]`;
 
