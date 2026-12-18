@@ -116,7 +116,7 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
         expect(config.conf).toContain("set -g prompt-command-cursor-colour");
         expect(config.conf).toContain("set -g prompt-command-cursor-style block");
       }
-      expect(config.conf).toContain("unbind-key -a -T bettermux");
+      expect(config.conf).toContain("unbind-key -a -q -T bettermux");
       expect(config.conf).toMatch(/bind-key -T prefix \S+ switch-client -T bettermux/);
       expect(config.conf.endsWith("\n")).toBe(true);
     });
@@ -142,7 +142,8 @@ describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
         expect(true).toBe(true);
         return;
       }
-      const { raw, cleaned } = await probeTmux(bin, { tempDir: TMP });
+      const tag = version.replace(".", "");
+      const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `p${tag}`) });
       expect(cleaned).toBe(true);
       const actual = normalizeEnvSensitiveRaw(raw);
       const fixture = normalizeEnvSensitiveRaw(readFixtureRaw(version));
@@ -177,9 +178,18 @@ describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
         themeLines: themeLines.lines,
         optionLines: extraOptionLines(options.lines, themeLines.lines),
       });
-      const tmpdir = join(TMP, `a${version.replace(".", "")}`);
+      const liveKnown = new Set(
+        [...caps.options.session, ...caps.options.window, ...caps.options.server].map((name) =>
+          name.replace(/\[\d+\]$/, ""),
+        ),
+      );
+      const liveUsed = config.lines
+        .map((line) => /^set -g ([A-Za-z0-9_-]+) /.exec(line)?.[1])
+        .filter((name): name is string => name !== undefined);
+      expect(liveUsed.filter((name) => !liveKnown.has(name))).toEqual([]);
+      const tmpdir = join(TMP, `a${tag}`);
       mkdirSync(tmpdir, { recursive: true });
-      const socket = `bmint-${version.replace(".", "")}-${process.pid}`;
+      const socket = `bmint-${tag}-${process.pid}`;
       const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
       expect(install.ok).toBe(true);
       expect(install.errors).toEqual([]);
@@ -322,11 +332,11 @@ describe("CLI smoke tests", () => {
     expect(themeRes.status).toBe(0);
     expect(JSON.parse(themeRes.stdout).theme.base.hex6).toBe("#1e90ff");
 
-    mkdirSync(OUT_TMP, { recursive: true });
-    const outRel = "out/int-tmp/bettermux-cli.conf";
-    const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outRel, "--json"]);
+    mkdirSync(TMP, { recursive: true });
+    const outPath = join(TMP, "bettermux-cli.conf");
+    const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outPath, "--json"]);
     expect(bootRes.status).toBe(0);
-    const conf = readFileSync(join(REPO_ROOT, outRel), "utf8");
+    const conf = readFileSync(outPath, "utf8");
     expect(conf).toContain("set -g cursor-style block");
     expect(conf).not.toContain("prompt-cursor-");
     expect(conf).toContain("bind-key -T prefix");
