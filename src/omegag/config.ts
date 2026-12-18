@@ -9,6 +9,7 @@
  * (`mapper.rs:811-817`), so `profiles` alone activates P2..P5.
  */
 import type { OmegaGConfigOptions, OmegaGConfigResult } from "../contracts.ts";
+import { validateOmegaGAction } from "./actions.ts";
 import { parseOmegaGCombo } from "./keys-compat.ts";
 
 /** The 21 DualSense controls accepted by omegag `[buttons]` (config.rs:219-264). */
@@ -246,6 +247,13 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
     if (typeof value !== "string") {
       warnings.push(`button "${key}" value must be a string; ignored`);
       continue;
+    }
+    if (value !== "") {
+      const validation = validateOmegaGAction(value);
+      if (!validation.ok) {
+        warnings.push(`button "${key}" has invalid action (${validation.error ?? "invalid"}); ignored`);
+        continue;
+      }
     }
     buttons[key] = value;
   }

@@ -117,8 +117,10 @@ function pythonAvailable(): boolean {
 }
 
 function randomSuffix(): string {
-  const value = randomBytes(4).readUInt32BE(0) % 1296;
-  return `${process.pid}-${value.toString(36).padStart(2, "0")}`;
+  // Keep the isolated TMUX_TMPDIR + socket path compact enough for deep worktrees:
+  // `tmux-<pid36><rand3>/tmux-<uid>/bm-<pid36><rand3>`.
+  const value = randomBytes(3).readUIntBE(0, 3) % 46656;
+  return `${process.pid.toString(36)}${value.toString(36).padStart(3, "0")}`;
 }
 
 function shellQuote(value: string): string {

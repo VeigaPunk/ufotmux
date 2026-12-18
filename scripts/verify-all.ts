@@ -12,7 +12,7 @@
  *
  * Usage: bun scripts/verify-all.ts [--json] [--autoresearch-summary <path> [--autoresearch-repo <dir>]]
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "../src/paths.ts";
 import { extraOptionLines } from "../src/assemble.ts";
@@ -25,11 +25,17 @@ import {
   readFixtureRaw,
 } from "../src/tmux/index.ts";
 import { emitThemeLines, lightbarRgb, samplePngPixel, themeFromColor, themeFromImage } from "../src/theme/index.ts";
-import { applyConfigToServer, renderConfig } from "../src/bootstrap/index.ts";
+import { applyConfigToServer, normalizeBindingKey, renderConfig } from "../src/bootstrap/index.ts";
 import { snapshotFromFixture } from "../src/spatial/index.ts";
-import { actionsForSnapshot } from "../src/spatial/actions.ts";
+import { actionsForSnapshot, mapButtonActions } from "../src/spatial/actions.ts";
 import { SpatialActionPlanner } from "../src/spatial/plan.ts";
-import { checkOmegaGKeyCompat, emitOmegaGConfig } from "../src/omegag/index.ts";
+import {
+  OMEGAG_BUTTON_KEYS,
+  checkOmegaGKeyCompat,
+  emitOmegaGConfig,
+  omegaGTmuxAction,
+  validateOmegaGAction,
+} from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import {
   evaluateAutoresearchEvidence,
@@ -51,8 +57,46 @@ function check(name: string, ok: boolean, detail: string): void {
 }
 
 const OUT = resolve(REPO_ROOT, "out");
+const SCRATCH = resolve(process.env.BETTERMUX_VERIFY_TMPDIR?.trim() || join(OUT, "verify-tmp"));
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
+const RED_SQUARE_PROMPT =
+  "A solid vivid red square filling the entire frame, flat pure red #ff0000, minimal geometric graphic, no text, no border.";
+const RED_SQUARE_SHA256 = "af7b30646793e1fd8c3b28a594e2b6480f7a82127dc6793b5f6be1d90e1ba8d1";
+const EXPECTED_APPLIED_KEYS = ["c", "x", "z", "v", "h", "n", "p", "[", "r", "q", "Escape"];
+const EXPECTED_OPTION_NAMES: Record<FixtureTmuxVersion, string[]> = {
+  "3.4": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "status-style",
+  ],
+  "3.7": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "prompt-command-cursor-style",
+    "prompt-cursor-colour",
+    "prompt-cursor-style",
+    "status-style",
+  ],
+  "3.8": [
+    "cursor-colour",
+    "cursor-style",
+    "message-style",
+    "pane-active-border-style",
+    "pane-border-style",
+    "prompt-command-cursor-colour",
+    "prompt-command-cursor-style",
+    "prompt-cursor-colour",
+    "prompt-cursor-style",
+    "status-style",
+  ],
+};
 
 function optionNamesFor(version: FixtureTmuxVersion): Set<string> {
   const dir = join(REPO_ROOT, "src", "fixtures", "tmux", version);
@@ -118,44 +162,69 @@ async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   );
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
   const themeResult = emitThemeLines(theme, caps);
+  const optionLines = extraOptionLines(optionResult.lines, themeResult.lines);
   const config = renderConfig({
     capabilities: caps,
     dictionary,
     themeLines: themeResult.lines,
-    optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
+    optionLines,
   });
   const setLines = [...config.conf.matchAll(/^set -g ([A-Za-z0-9_-]+)/gm)].map((m) => m[1]!);
   const known = optionNamesFor(version);
   const unknown = setLines.filter((name) => !known.has(name));
+  const exactOptions =
+    [...setLines].sort().join(",") === [...EXPECTED_OPTION_NAMES[version]].sort().join(",");
   check(
     `fixture-${version}-config-options-valid`,
-    unknown.length === 0 && setLines.length === new Set(setLines).size,
-    unknown.length === 0 ? `${setLines.length} set -g option names valid and unique` : `unknown=${unknown.join(",")}`,
+    unknown.length === 0 && setLines.length === new Set(setLines).size && exactOptions,
+    unknown.length === 0
+      ? `${setLines.length} set -g option names valid, unique and exact${exactOptions ? "" : " (set mismatch)"}`
+      : `unknown=${unknown.join(",")}`,
+  );
+  const expectedExtra =
+    version === "3.4" ? [] : ["set -g prompt-command-cursor-style block"];
+  check(
+    `fixture-${version}-option-dedupe`,
+    JSON.stringify(optionLines) === JSON.stringify(expectedExtra),
+    `extraOptionLines=${JSON.stringify(optionLines)}`,
   );
   const has = (needle: string) => config.conf.includes(needle);
+  const cursorValueOk = has(`set -g cursor-colour "${theme.roles.fg.hex6}"`);
   if (version === "3.4") {
     check(
       "fixture-3.4-config-gated",
-      has("set -g cursor-style block") && has("set -g cursor-colour") && !has("prompt-cursor-") && !has("prompt-command-cursor-colour"),
+      has("set -g cursor-style block") && cursorValueOk && !has("prompt-cursor-") && !has("prompt-command-cursor-colour"),
       "cursor lines present; prompt-cursor and prompt-command-cursor absent",
     );
   } else if (version === "3.7") {
     check(
       "fixture-3.7-config-gated",
-      has("set -g prompt-cursor-style block") && has("set -g prompt-cursor-colour") && has("set -g prompt-command-cursor-style block") && !has("prompt-command-cursor-colour"),
+      has("set -g prompt-cursor-style block") && has("set -g prompt-cursor-colour") && has("set -g prompt-command-cursor-style block") && !has("prompt-command-cursor-colour") && cursorValueOk,
       "prompt-cursor-* on, prompt-command-cursor-colour off",
     );
   } else {
     check(
       "fixture-3.8-config-gated",
-      has("set -g prompt-command-cursor-style block") && has("set -g prompt-command-cursor-colour"),
+      has("set -g prompt-command-cursor-style block") && has("set -g prompt-command-cursor-colour") && cursorValueOk,
       "prompt-command-cursor-* on",
     );
   }
+  const entryMatch = /bind-key -T prefix (\S+) switch-client -T bettermux/.exec(config.conf);
+  const entryKey = entryMatch?.[1] ?? "";
+  const prefixKeys = new Set(
+    dictionary.bindings
+      .filter((binding) => binding.table === "prefix")
+      .flatMap((binding) => [binding.key, binding.canonicalKey])
+      .filter((key): key is string => typeof key === "string" && key !== "")
+      .map(normalizeBindingKey),
+  );
   check(
     `fixture-${version}-bindings`,
-    has("unbind-key -a -T bettermux") && /bind-key -T prefix \S+ switch-client -T bettermux/.test(config.conf),
-    `entry key ${/bind-key -T prefix (\S+) switch-client/.exec(config.conf)?.[1] ?? "?"}`,
+    has("unbind-key -a -T bettermux") &&
+      entryKey !== "" &&
+      !prefixKeys.has(normalizeBindingKey(entryKey)) &&
+      config.conflicts.length === 0,
+    `entry key ${entryKey || "?"} free of ${prefixKeys.size} prefix keys, conflicts=${config.conflicts.length}`,
   );
 }
 
@@ -164,7 +233,7 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
-  const tempDir = join(OUT, "verify-tmp", `probe-${version}`);
+  const tempDir = SCRATCH;
   const { raw, cleaned } = await probeTmux(bin, { tempDir });
   const dictionary = await parseDictionary(raw);
   const caps = deriveCapabilities(raw, dictionary);
@@ -191,15 +260,18 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
   });
-  const tmpdir = join(OUT, "verify-tmp", `apply-${version}`);
+  const tmpdir = join(SCRATCH, `a${version.replace(".", "")}`);
   rmSync(tmpdir, { recursive: true, force: true });
   mkdirSync(tmpdir, { recursive: true });
-  const socket = `bmverify-${version.replace(".", "")}-${process.pid}`;
+  const socket = `bv${version.replace(".", "")}-${process.pid}`;
   const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   check(
     `live-${version}-apply`,
-    install.ok && install.errors.length === 0 && install.applied.length > 5 && !existsSync(join(tmpdir, `tmux-${uid}`, socket)),
+    install.ok &&
+      install.errors.length === 0 &&
+      install.applied.join(",") === EXPECTED_APPLIED_KEYS.join(",") &&
+      !existsSync(join(tmpdir, `tmux-${uid}`, socket)),
     `ok=${install.ok} applied=${install.applied.length} errors=${install.errors.join("; ") || "none"}`,
   );
 }
@@ -243,13 +315,35 @@ async function spatialAndOmegaGChecks(): Promise<void> {
   const second = planner.update(noseUp, { target });
   check("spatial-planner-dedupe", first.actions.length > 0 && second.actions.length === 0, `first=${first.actions.length} second=${second.actions.length}`);
 
+  const fixtureFiles = readdirSync(fixtures)
+    .filter((name) => name.endsWith(".hex") && name !== "calibration.hex")
+    .sort();
+  let spatialActionCount = 0;
+  const invalidSpatialActions: string[] = [];
+  for (const file of fixtureFiles) {
+    const snapshot = await snapshotFromFixture(join(fixtures, file));
+    for (const action of actionsForSnapshot(snapshot, target).actions) {
+      spatialActionCount += 1;
+      const encoded = omegaGTmuxAction(action.argv);
+      const validation = validateOmegaGAction(encoded);
+      if (!validation.ok) invalidSpatialActions.push(`${file}: ${encoded} (${validation.error ?? "invalid"})`);
+    }
+  }
+  check(
+    "spatial-omegag-actions",
+    spatialActionCount > 0 && invalidSpatialActions.length === 0,
+    invalidSpatialActions.length === 0
+      ? `${spatialActionCount} spatial actions serialize to valid omegag tmux: actions`
+      : `invalid=${invalidSpatialActions.join("; ")}`,
+  );
+
   const theme = themeFromColor("#1e90ff");
   const omegag = emitOmegaGConfig({ session: "main", window: "main:0", prefix: "C-Space", theme, lightbar: lightbarRgb(theme) });
-  const buttonKeys = [
-    "l1", "r1", "l2", "r2", "square", "share", "options", "cross", "circle", "triangle", "l3", "r3", "ps",
-    "touchpad", "mute", "l2_full", "r2_full", "dpad_up", "dpad_down", "dpad_left", "dpad_right",
-  ];
-  const missing = buttonKeys.filter((k) => !new RegExp(`^${k} = `, "m").test(omegag.toml) || !new RegExp(`^${k}_long = `, "m").test(omegag.toml));
+  const parsedToml = Bun.TOML.parse(omegag.toml) as Record<string, unknown>;
+  const parsedButtons = (parsedToml.buttons ?? {}) as Record<string, unknown>;
+  const parsedTmux = (parsedToml.tmux ?? {}) as Record<string, unknown>;
+  const parsedLightbar = (parsedToml.lightbar ?? {}) as Record<string, unknown>;
+  const missing = OMEGAG_BUTTON_KEYS.filter((k) => typeof parsedButtons[k] !== "string");
   const [lr, lg, lb] = theme.base.rgb;
   check(
     "omegag-buttons",
@@ -257,10 +351,62 @@ async function spatialAndOmegaGChecks(): Promise<void> {
     missing.length === 0 ? "42/42 button keys emitted, no warnings" : `missing=${missing.join(",")} warnings=${omegag.warnings.join("; ")}`,
   );
   check(
+    "omegag-toml-parse",
+    Object.keys(parsedButtons).length === 42 &&
+      parsedTmux.auto_detect === false &&
+      parsedTmux.prefix === "Ctrl+Space" &&
+      parsedLightbar.r === lr &&
+      parsedLightbar.g === lg &&
+      parsedLightbar.b === lb,
+    `tables/keys parsed by Bun.TOML; prefix=${String(parsedTmux.prefix)} rgb=${lr},${lg},${lb}`,
+  );
+  check(
     "omegag-tables",
     /\[tmux\]/.test(omegag.toml) && omegag.toml.includes("auto_detect = false") && omegag.toml.includes("prefix = 'Ctrl+Space'") &&
       /\[lightbar\]/.test(omegag.toml) && omegag.toml.includes(`r = ${lr}`) && omegag.toml.includes(`g = ${lg}`) && omegag.toml.includes(`b = ${lb}`),
     `prefix + lightbar rgb ${lr},${lg},${lb}`,
+  );
+
+  const buttonPairs: Array<[string, string]> = [
+    ["cross", "cross"],
+    ["face.bottom", "cross"],
+    ["circle", "circle"],
+    ["face.right", "circle"],
+    ["square", "square"],
+    ["face.left", "square"],
+    ["triangle", "triangle"],
+    ["face.top", "triangle"],
+    ["l1", "l1"],
+    ["shoulder.l1", "l1"],
+    ["r1", "r1"],
+    ["shoulder.r1", "r1"],
+    ["l3", "l3"],
+    ["stick.l3", "l3"],
+    ["touchpad", "touchpad"],
+    ["touchpad.click", "touchpad"],
+    ["dpad_up", "dpad_up"],
+    ["dpad.up", "dpad_up"],
+    ["dpad_down", "dpad_down"],
+    ["dpad.down", "dpad_down"],
+    ["dpad_left", "dpad_left"],
+    ["dpad.left", "dpad_left"],
+    ["dpad_right", "dpad_right"],
+    ["dpad.right", "dpad_right"],
+  ];
+  const parityMismatches: string[] = [];
+  for (const [spatialButton, omegagKey] of buttonPairs) {
+    const actions = mapButtonActions({ ...rest, buttons: [spatialButton] }, target);
+    const encoded = actions.length === 1 ? omegaGTmuxAction(actions[0]!.argv) : "";
+    if (actions.length !== 1 || encoded !== parsedButtons[omegagKey]) {
+      parityMismatches.push(`${spatialButton}->${omegagKey}`);
+    }
+  }
+  check(
+    "spatial-omegag-button-parity",
+    parityMismatches.length === 0,
+    parityMismatches.length === 0
+      ? `${buttonPairs.length} overlapping buttons exact-match omegag defaults`
+      : `mismatch=${parityMismatches.join(",")}`,
   );
   check(
     "omegag-targets",
@@ -288,9 +434,22 @@ async function spatialAndOmegaGChecks(): Promise<void> {
 async function imageChecks(): Promise<void> {
   const png = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify/red-square.png";
   if (existsSync(png)) {
-    const result = await verifyGeneratedImage({ pngPath: png, expected: { color: [255, 0, 0], tolerance: 32 } });
+    const result = await verifyGeneratedImage({
+      pngPath: png,
+      expected: {
+        color: [255, 0, 0],
+        tolerance: 32,
+        model: "gpt-image-2.6-flare",
+        prompt: RED_SQUARE_PROMPT,
+      },
+    });
     const center = result.metrics.center?.slice(0, 3).join(",") ?? "?";
-    check(`image-red-square`, result.ok, `ok=${result.ok} center=${center} maxDelta=${result.metrics.maxChannelDelta} coverage=${result.metrics.inToleranceFraction}`);
+    const promptChecked = result.checks.some((entry) => entry.name === "sidecar.request.prompt" && entry.ok);
+    check(
+      `image-red-square`,
+      result.ok && result.metrics.sha256 === RED_SQUARE_SHA256 && promptChecked,
+      `ok=${result.ok} sha=${result.metrics.sha256?.slice(0, 12) ?? "?"} center=${center} maxDelta=${result.metrics.maxChannelDelta} coverage=${result.metrics.inToleranceFraction} prompt=${promptChecked}`,
+    );
   } else {
     check("image-red-square", true, "skipped: surviving artifact not present");
   }
@@ -327,7 +486,8 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
   }
   const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
   const commits = repoDir !== undefined && existsSync(join(repoDir, ".git")) ? await gitCommitsInRange(repoDir, initialCommitOf(repoDir)) : undefined;
-  const verdict = evaluateAutoresearchEvidence({ summary, commits, direction: "lower", requireCommits: commits !== undefined });
+  const direction = summary.direction === "higher" ? "higher" : "lower";
+  const verdict = evaluateAutoresearchEvidence({ summary, commits, direction, requireCommits: commits !== undefined });
   const failed = verdict.checks.filter((c) => !c.ok).map((c) => `${c.name}(${c.detail})`);
   check(
     "autoresearch-evidence",

@@ -152,6 +152,23 @@ describe("emitOmegaGConfig", () => {
     expect(parsed.buttons.r3).toBe("tmux:swap-pane -U -t main:0");
   });
 
+  test("warns and ignores invalid button override actions", () => {
+    const result = emitOmegaGConfig({
+      buttons: {
+        cross: "tmux:",
+        circle: "not a valid action!!",
+        triangle: 'macro:"/switch" +enter ~15 -enter',
+      },
+    });
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings.some((warning) => warning.includes('button "cross"'))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes('button "circle"'))).toBe(true);
+    const parsed = parseToml(result.toml);
+    expect(parsed.buttons.cross).toBe("tmux:display-message -t main:0 bettermux");
+    expect(parsed.buttons.circle).toBe("tmux:copy-mode -t main:0");
+    expect(parsed.buttons.triangle).toBe('macro:"/switch" +enter ~15 -enter');
+  });
+
   test("clamps profiles to 1..5 and does not emit profile tables", () => {
     const over = emitOmegaGConfig({ profiles: 9 });
     expect(over.warnings).toEqual(["profiles must be 1..5; clamping 9 to 5"]);
@@ -531,9 +548,12 @@ describe("actions", () => {
     const invalid = [
       "tmux:",
       "tmux:   ",
+      "tmux:''",
       "tmux:send-keys 'unterminated",
       "hypr:",
+      "hypr:''",
       "exec:",
+      "exec:''",
       "exec:'unterminated",
       "sh:",
       "rumble:1,2,3,4",
@@ -579,9 +599,10 @@ describe("actions", () => {
     }
   });
 
-  test("ds4cc dry-run accepts emitted config when the binary exists", () => {
-    const binary = "/home/vgpnk/Projects/omegag/target/release/ds4cc";
-    if (!existsSync(binary)) return; // graceful skip: omegag release binary absent
+  const ds4ccBinary = "/home/vgpnk/Projects/omegag/target/release/ds4cc";
+  const ds4ccTest = existsSync(ds4ccBinary) ? test : test.skip;
+  ds4ccTest("ds4cc dry-run accepts emitted config when the binary exists", () => {
+    const binary = ds4ccBinary;
     const tmp = mkdtempSync(join(tmpdir(), "bettermux-omegag-"));
     try {
       const configHome = join(tmp, "config");

@@ -43,7 +43,11 @@ import {
 } from "../src/theme/index.ts";
 
 const APPLE_PNG = "/home/vgpnk/Projects/rosebutton-agent/eval/fixtures/apple.png";
-const tmpDir = join(REPO_ROOT, "out", "test-tmp", `theme-${process.pid}`);
+const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+const tmpDir = join(
+  TEST_SCRATCH && TEST_SCRATCH !== "" ? TEST_SCRATCH : join(REPO_ROOT, "out", "test-tmp"),
+  `theme-${process.pid}`,
+);
 let solidPath = "";
 let palettePath = "";
 let interlacedPath = "";

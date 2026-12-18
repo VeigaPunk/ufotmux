@@ -304,6 +304,7 @@ export interface AutoresearchSummary {
   outsideScope?: string[];
   baselineMetric?: number | null;
   bestMetric?: number | null;
+  direction?: "lower" | "higher";
   [key: string]: unknown;
 }
 

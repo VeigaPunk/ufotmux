@@ -437,7 +437,7 @@ describe("mapButtonActions", () => {
       ["last-window", "-t", "main"],
       ["copy-mode", "-t", "main:0"],
       ["display-message", "-t", "main:0", "bettermux"],
-      ["resize-pane", "-Z", "-t", "main:0"],
+      ["copy-mode", "-t", "main:0"],
     ]);
   });
 
@@ -456,11 +456,21 @@ describe("mapButtonActions", () => {
       ["display-message", "-t", "main:0", "bettermux"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: ["circle"] }), target).map((a) => a.argv)).toEqual([
+      ["copy-mode", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["face.bottom", "cross", "square"] }), target).map((a) => a.argv)).toEqual([
+      ["display-message", "-t", "main:0", "bettermux"],
       ["resize-pane", "-Z", "-t", "main:0"],
     ]);
-    expect(mapButtonActions(snapshot({ buttons: ["face.bottom", "cross", "square"] }), target)).toHaveLength(1);
     expect(mapButtonActions(snapshot({ buttons: ["square"] }), target).map((a) => a.argv)).toEqual([
-      ["display-message", "-t", "main:0", "bettermux"],
+      ["resize-pane", "-Z", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["triangle"] }), target).map((a) => a.argv)).toEqual([
+      ["split-window", "-h", "-t", "main:0"],
+    ]);
+    expect(mapButtonActions(snapshot({ buttons: ["face.left", "face.top"] }), target).map((a) => a.argv)).toEqual([
+      ["resize-pane", "-Z", "-t", "main:0"],
+      ["split-window", "-h", "-t", "main:0"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: ["l1", "r1", "l3"] }), target).map((a) => a.argv)).toEqual([
       ["previous-window", "-t", "main"],
@@ -577,6 +587,7 @@ describe("argv invariants", () => {
     "last-window",
     "display-message",
     "copy-mode",
+    "split-window",
     "send-keys",
     "if-shell",
   ]);
@@ -601,7 +612,7 @@ describe("argv invariants", () => {
         windowSize: { width: 80, height: 24 },
       },
     },
-    { snap: snapshot({ buttons: ["dpad.up", "dpad.down", "shoulder.l1", "shoulder.r1", "stick.l3", "touchpad.click", "face.bottom", "face.right"] }) },
+    { snap: snapshot({ buttons: ["dpad.up", "dpad.down", "shoulder.l1", "shoulder.r1", "stick.l3", "touchpad.click", "face.bottom", "face.right", "face.left", "face.top"] }) },
   ];
 
   for (const { snap, opts } of cases) {

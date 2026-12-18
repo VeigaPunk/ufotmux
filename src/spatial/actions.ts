@@ -530,9 +530,11 @@ interface MappedButton {
  *   stick.l3               -> last-window -t <session>
  *   touchpad.click         -> copy-mode -t <win>
  *   face.bottom            -> display-message -t <win> bettermux
- *   face.right             -> resize-pane -Z -t <win>
- * Aliases: dpad_up/...; l1/r1; l3; touchpad; face.bottom also accepts cross/square;
- * face.right also accepts circle. Documented canonical names match spatial-core.
+ *   face.right             -> copy-mode -t <win>
+ *   face.left              -> resize-pane -Z -t <win>
+ *   face.top               -> split-window -h -t <win>
+ * Aliases: dpad_up/...; l1/r1; l3; touchpad; cross/circle/square/triangle map to the
+ * matching face.* controls and match omegag default button mappings.
  */
 const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   {
@@ -578,14 +580,24 @@ const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   },
   {
     id: "face.bottom",
-    names: ["face.bottom", "cross", "square"],
+    names: ["face.bottom", "cross"],
     build: (win) =>
       makeAction(["display-message", "-t", win, "bettermux"], "button face.bottom -> display-message bettermux"),
   },
   {
     id: "face.right",
     names: ["face.right", "circle"],
-    build: (win) => makeAction(["resize-pane", "-Z", "-t", win], "button face.right -> toggle zoom"),
+    build: (win) => makeAction(["copy-mode", "-t", win], "button face.right -> copy-mode"),
+  },
+  {
+    id: "face.left",
+    names: ["face.left", "square"],
+    build: (win) => makeAction(["resize-pane", "-Z", "-t", win], "button face.left -> toggle zoom"),
+  },
+  {
+    id: "face.top",
+    names: ["face.top", "triangle"],
+    build: (win) => makeAction(["split-window", "-h", "-t", win], "button face.top -> split-window -h"),
   },
 ];
 

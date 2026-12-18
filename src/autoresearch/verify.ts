@@ -61,7 +61,8 @@ function isWorkPath(path: string): boolean {
  */
 export function evaluateAutoresearchEvidence(input: EvaluateAutoresearchInput): AutoresearchVerdict {
   const { summary } = input;
-  const direction = input.direction ?? "lower";
+  const direction =
+    input.direction ?? (summary.direction === "higher" ? "higher" : "lower");
   const checks: AutoresearchCheck[] = [];
   const add = (name: string, ok: boolean, detail: string): void => {
     checks.push({ name, ok, detail });
@@ -173,12 +174,17 @@ export function evaluateAutoresearchEvidence(input: EvaluateAutoresearchInput): 
           if (!isWorkPath(path)) badPaths.push(path);
         }
       }
+      const scopeOk = badPaths.length === 0 && (!improved || pathCount > 0);
       add(
         "commitScope",
-        badPaths.length === 0,
-        badPaths.length === 0
-          ? `${pathCount} changed path(s) all under work/`
-          : `paths outside work/: ${badPaths.join(", ")}`,
+        scopeOk,
+        badPaths.length > 0
+          ? `paths outside work/: ${badPaths.join(", ")}`
+          : pathCount > 0
+            ? `${pathCount} changed path(s) all under work/`
+            : improved
+              ? "no changed paths in commit range (work/ evidence missing)"
+              : "0 changed path(s) (no improvement)",
       );
     }
   }

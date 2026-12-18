@@ -96,8 +96,8 @@ async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise
     return { caps: deriveCapabilities(raw, dictionary) };
   }
   if (tmuxBin !== undefined) {
-    const tempDir = flags["temp-dir"] ?? "out/probe-tmp";
-    const result = await probeTmux(tmuxBin, { tempDir });
+    const tempDir = flags["temp-dir"];
+    const result = await probeTmux(tmuxBin, tempDir === undefined ? {} : { tempDir });
     const dictionary = await parseDictionary(result.raw);
     const caps = deriveCapabilities(result.raw, dictionary);
     caps.tmux.bin = tmuxBin;
@@ -288,10 +288,16 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     ["summary", "commits-from", "from", "direction", "kind", "dir", "iterations", "max-seconds", "model", "out", "rosebutton-agent"],
     ["json", "require-commits"],
   );
-  const direction = parsed.flags.direction === "higher" ? "higher" : "lower";
   const summaryPath = parsed.flags.summary;
   if (summaryPath !== undefined) {
     const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
+    const flagDirection = parsed.flags.direction;
+    const direction =
+      flagDirection === "higher" || flagDirection === "lower"
+        ? flagDirection
+        : summary.direction === "higher"
+          ? "higher"
+          : "lower";
     const commitsFrom = parsed.flags["commits-from"];
     const commits = commitsFrom !== undefined
       ? await gitCommitsInRange(commitsFrom, parsed.flags.from ?? initialCommitOf(commitsFrom))
@@ -347,7 +353,7 @@ Commands:
   spatial  --fixture <hex-file> [--session S] [--window W] [--window-ms N] [--copy-mode] [--json]
   omegag   <colour> | --image PNG [--prefix C-Space] [--out FILE] [--json]
   verify-image --png FILE [--sidecar FILE] --color rrggbb [--tolerance 32] [--json]
-  verify-autoresearch --summary FILE [--commits-from DIR] [--json] |
+  verify-autoresearch --summary FILE [--commits-from DIR] [--direction lower|higher] [--json] |
             --kind colour|decode --dir DIR --iterations N --max-seconds N --model @m_flash [--json]`;
 
 export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<number> {
