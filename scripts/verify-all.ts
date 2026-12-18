@@ -4,7 +4,7 @@
  * Runs:
  *  1. fixture pipeline for tmux 3.4 / 3.7 / 3.8 (capabilities, dictionary,
  *     theme, option gating, config rendering, option-name safety);
- *  2. live isolated probes + bootstrap apply on the built tmux 3.4 / 3.7
+ *  2. live isolated probes + bootstrap apply on the built tmux 3.4 / 3.7 / 3.8
  *     binaries when present;
  *  3. DualSense fixture -> spatial actions -> omegag TOML pipeline;
  *  4. pixel/sidecar verification of surviving real opdomp_image artifacts when present;
@@ -12,7 +12,8 @@
  *
  * Usage: bun scripts/verify-all.ts [--json] [--autoresearch-summary <path> [--autoresearch-repo <dir>]]
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "../src/paths.ts";
 import { extraOptionLines } from "../src/assemble.ts";
@@ -53,6 +54,33 @@ function check(name: string, ok: boolean, detail: string): void {
 const OUT = resolve(REPO_ROOT, "out");
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
+const TMUX_38 = "/usr/bin/tmux";
+
+function resolveScratchRoot(): { dir: string; owned: boolean } {
+  const fromEnv = process.env.BETTERMUX_TEST_TMPDIR;
+  if (fromEnv !== undefined && fromEnv.trim() !== "") {
+    const dir = resolve(fromEnv);
+    mkdirSync(dir, { recursive: true });
+    return { dir, owned: false };
+  }
+  const parents = [
+    "/fast/scratch/ufotmux",
+    process.env.XDG_RUNTIME_DIR,
+    join(homedir(), ".cache"),
+  ];
+  for (const parent of parents) {
+    if (parent === undefined || parent.trim() === "") continue;
+    try {
+      mkdirSync(parent, { recursive: true });
+      return { dir: mkdtempSync(join(parent, "bm-verify-")), owned: true };
+    } catch {
+      // try the next short fallback
+    }
+  }
+  throw new Error("no writable short scratch directory; set BETTERMUX_TEST_TMPDIR");
+}
+
+const SCRATCH = resolveScratchRoot();
 
 function optionNamesFor(version: FixtureTmuxVersion): Set<string> {
   const dir = join(REPO_ROOT, "src", "fixtures", "tmux", version);
@@ -159,12 +187,15 @@ async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   );
 }
 
-async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings: number): Promise<void> {
+async function liveChecks(version: FixtureTmuxVersion, bin: string): Promise<void> {
   if (!existsSync(bin)) {
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
-  const tempDir = join(OUT, "verify-tmp", `probe-${version}`);
+  const counts = COUNTS[version];
+  const expectCursor = version !== "3.4";
+  const expect38 = version === "3.8";
+  const tempDir = SCRATCH.dir;
   const { raw, cleaned } = await probeTmux(bin, { tempDir });
   const dictionary = await parseDictionary(raw);
   const caps = deriveCapabilities(raw, dictionary);
@@ -172,15 +203,28 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
   check(`live-${version}-cleaned`, cleaned === true, "probe cleaned its isolated server, socket and temp dir");
   check(
     `live-${version}-cursor`,
-    caps.facets.cursor_query?.supported === (version === "3.7") &&
-      caps.facets.decrqm_cursor_blink?.supported === (version === "3.7") &&
-      (version === "3.4" ? caps.probes.decrqss.replyHex === "" && caps.probes.decrqm12.replyHex === "" : caps.probes.decrqss.cursorStyle === 0 && caps.probes.decrqm12.blink === "steady"),
+    caps.facets.cursor_query?.supported === expectCursor &&
+      caps.facets.decrqm_cursor_blink?.supported === expectCursor &&
+      (version === "3.4"
+        ? caps.probes.decrqss.replyHex === "" && caps.probes.decrqm12.replyHex === ""
+        : caps.probes.decrqss.cursorStyle === 0 && caps.probes.decrqm12.blink === "steady"),
     `decrqss=${JSON.stringify(caps.probes.decrqss.replyHex)} decrqm=${JSON.stringify(caps.probes.decrqm12.replyHex)}`,
   );
   check(
+    `live-${version}-facets`,
+    caps.facets.prompt_cursor_options?.supported === expectCursor &&
+      caps.facets.prompt_command_cursor_colour?.supported === expect38 &&
+      caps.facets.move_table?.supported === expect38,
+    `prompt_cursor_options=${caps.facets.prompt_cursor_options?.supported} prompt_command_cursor_colour=${caps.facets.prompt_command_cursor_colour?.supported} move_table=${caps.facets.move_table?.supported}`,
+  );
+  check(
     `live-${version}-dictionary`,
-    dictionary.bindings.length === expectedBindings && dictionary.bindingErrors === 0 && dictionary.issueCount === 0,
-    `${dictionary.bindings.length} bindings, errors=${dictionary.bindingErrors}, issues=${dictionary.issueCount}`,
+    dictionary.bindings.length === counts.bindings &&
+      Object.keys(dictionary.tables).length === counts.tables &&
+      caps.commands.length === counts.commands &&
+      dictionary.bindingErrors === 0 &&
+      dictionary.issueCount === 0,
+    `${dictionary.bindings.length} bindings / ${Object.keys(dictionary.tables).length} tables / ${caps.commands.length} commands, errors=${dictionary.bindingErrors}, issues=${dictionary.issueCount}`,
   );
   const theme = themeFromColor("#1e90ff");
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
@@ -191,17 +235,20 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
   });
-  const tmpdir = join(OUT, "verify-tmp", `apply-${version}`);
-  rmSync(tmpdir, { recursive: true, force: true });
-  mkdirSync(tmpdir, { recursive: true });
-  const socket = `bmverify-${version.replace(".", "")}-${process.pid}`;
-  const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
-  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-  check(
-    `live-${version}-apply`,
-    install.ok && install.errors.length === 0 && install.applied.length > 5 && !existsSync(join(tmpdir, `tmux-${uid}`, socket)),
-    `ok=${install.ok} applied=${install.applied.length} errors=${install.errors.join("; ") || "none"}`,
-  );
+  const versionTag = version.replace(".", "");
+  const tmpdir = mkdtempSync(join(tempDir, "v"));
+  const socket = `bmverify-${versionTag}-${process.pid}`;
+  try {
+    const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    check(
+      `live-${version}-apply`,
+      install.ok && install.errors.length === 0 && install.applied.length > 5 && !existsSync(join(tmpdir, `tmux-${uid}`, socket)),
+      `ok=${install.ok} applied=${install.applied.length} errors=${install.errors.join("; ") || "none"}`,
+    );
+  } finally {
+    rmSync(tmpdir, { recursive: true, force: true });
+  }
 }
 
 async function spatialAndOmegaGChecks(): Promise<void> {
@@ -339,12 +386,17 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const json = argv.includes("--json");
-  for (const version of ["3.4", "3.7", "3.8"] as const) await fixtureChecks(version);
-  await liveChecks("3.4", TMUX_34, 260);
-  await liveChecks("3.7", TMUX_37, 275);
-  await spatialAndOmegaGChecks();
-  await imageChecks();
-  await autoresearchChecks(argv);
+  try {
+    for (const version of ["3.4", "3.7", "3.8"] as const) await fixtureChecks(version);
+    await liveChecks("3.4", TMUX_34);
+    await liveChecks("3.7", TMUX_37);
+    await liveChecks("3.8", TMUX_38);
+    await spatialAndOmegaGChecks();
+    await imageChecks();
+    await autoresearchChecks(argv);
+  } finally {
+    if (SCRATCH.owned) rmSync(SCRATCH.dir, { recursive: true, force: true });
+  }
 
   const failed = checks.filter((c) => !c.ok);
   const report = { schema: "bettermux-verify-all-v1", ok: failed.length === 0, total: checks.length, failed: failed.length, checks };

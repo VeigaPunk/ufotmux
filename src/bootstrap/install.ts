@@ -7,7 +7,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { InstallResult } from "../contracts.ts";
 import { normalizeBindingKey } from "./bindings.ts";
@@ -43,7 +43,7 @@ interface ParsedBind {
 const SOCKET_RE = /^[A-Za-z0-9_-]+$/;
 const ERROR_TEXT_RE = /invalid option|unknown command|error/i;
 const DEFAULT_TIMEOUT_MS = 5000;
-const MAX_SOCKET_PATH_BYTES = 100;
+const MAX_SOCKET_PATH_BYTES = 107;
 
 function trimOutput(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -223,8 +223,8 @@ function collectExpectedBindings(
 /**
  * Write `conf` to a temp file, start an isolated tmux server with `-f`, validate
  * the config via `source-file`, then verify the bettermux key table with
- * `list-keys -T <table>` (and verify any prefix entry binding with
- * `list-keys -T prefix <key>`).
+ * `list-keys -T <table>` and every expected prefix entry against the full
+ * `list-keys -T prefix` output.
  *
  * Validation failures (bad socket name, relative tmpdir, over-long socket path,
  * pre-existing socket, invalid bin) return `{ok: false, applied: [], errors: [...]}`
@@ -236,6 +236,7 @@ function collectExpectedBindings(
 export async function applyConfigToServer(input: ApplyConfigOptions): Promise<InstallResult> {
   const errors: string[] = [];
   const applied: string[] = [];
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
 
   if (typeof input.socket !== "string" || !SOCKET_RE.test(input.socket)) {
     errors.push(`invalid socket name: ${JSON.stringify(input.socket)} (must match [A-Za-z0-9_-]+)`);
@@ -255,7 +256,6 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
   const tmpdir = typeof input.tmpdir === "string" ? input.tmpdir : "";
   let socketPath = "";
   if (errors.length === 0) {
-    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     socketPath = join(tmpdir, `tmux-${uid}`, input.socket);
     const bytes = Buffer.byteLength(socketPath, "utf8");
     if (bytes > MAX_SOCKET_PATH_BYTES) {
@@ -357,21 +357,34 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
         for (const key of liveKeys.values()) applied.push(key);
       }
 
-      for (const entry of expected.prefixEntries) {
-        const check = await runTmux(
+      if (expected.prefixEntries.length > 0) {
+        const prefixList = await runTmux(
           input.bin,
-          ["-L", input.socket, "list-keys", "-T", "prefix", entry.key],
+          ["-L", input.socket, "list-keys", "-T", "prefix"],
           env,
           timeoutMs,
         );
-        if (check.failure !== null) {
-          errors.push(`prefix entry ${entry.key}: ${check.failure}`);
-        } else if (check.code !== null && check.code !== 0) {
+        if (prefixList.failure !== null) {
+          errors.push(`list-keys -T prefix: ${prefixList.failure}`);
+        }
+        if (prefixList.code !== null && prefixList.code !== 0) {
           errors.push(
-            `prefix binding not applied: ${entry.key}${check.stderr.trim() ? ` (${trimOutput(check.stderr)})` : ""}`,
+            `list-keys -T prefix exited ${prefixList.code}: ${trimOutput(prefixList.stderr) || "no stderr"}`,
           );
-        } else if (check.stderr.trim() !== "" && ERROR_TEXT_RE.test(check.stderr)) {
-          errors.push(`prefix entry ${entry.key} stderr: ${trimOutput(check.stderr)}`);
+        }
+        if (prefixList.stderr.trim() !== "" && ERROR_TEXT_RE.test(prefixList.stderr)) {
+          errors.push(`list-keys -T prefix stderr: ${trimOutput(prefixList.stderr)}`);
+        }
+        const livePrefixKeys = new Set<string>();
+        for (const line of prefixList.stdout.split(/\r?\n/)) {
+          const parsed = parseBindLine(line);
+          if (parsed === null || parsed.table !== "prefix") continue;
+          livePrefixKeys.add(normalizeBindingKey(parsed.key));
+        }
+        for (const entry of expected.prefixEntries) {
+          if (!livePrefixKeys.has(normalizeBindingKey(entry.key))) {
+            errors.push(`prefix binding not applied: ${entry.key}`);
+          }
         }
       }
 
@@ -423,6 +436,11 @@ export async function applyConfigToServer(input: ApplyConfigOptions): Promise<In
           errors.push(`cleanup config failed: ${(error as Error).message}`);
         }
       }
+    }
+    try {
+      rmdirSync(join(tmpdir, `tmux-${uid}`));
+    } catch {
+      // Best-effort removal of the now-empty tmux-<uid> directory; ENOTEMPTY/ENOENT expected.
     }
     cleaned = !existsSync(socketPath) && (confPath === "" || !existsSync(confPath));
     if (!cleaned) {

@@ -139,13 +139,23 @@ Per-lane notes live in `docs/recon/NN-*.md`.
   validate key/action grammar.
 - `bettermux verify-image` → verify generated PNG + sidecar + pixels.
 - `bettermux verify-autoresearch` → validate autoresearch summary/git evidence or run a bounded loop.
+- CLI contract: exit `0` success, `1` domain failure (verification/apply/runtime), `2` usage or input
+  read error; `--json` success/domain-failure payloads stay pure on stdout (usage errors go to
+  stderr with usage text). Strict parsing rejects duplicate flags, empty values, swallowed
+  `--flags`, extra positionals, and non-decimal/out-of-range numeric flags.
+- `bootstrap --apply` requires `--tmux-bin` (probe and apply target are the same binary) plus an
+  absolute `--tmpdir`; prefix-entry verification parses the full `list-keys -T prefix` output
+  (tmux 3.7 returns empty stdout for `list-keys -T prefix <key>`), and live coverage spans
+  3.4/3.7/3.8. Live probes honor `BETTERMUX_PROBE_TMPDIR` and fall back to a short temp root when
+  `./out/probe-tmp` would exceed tmux's socket/TMUX_TMPDIR byte limits.
 
 ## I. Compatibility / hygiene
 
 - Runtime: Bun 1.4.4 primary (loads rosebutton TS); pure modules Node 24-compatible where cheap;
   rosebuttonxxt modules import by sibling path.
 - Probe isolation: unique `-L` socket under caller scratch `TMUX_TMPDIR`, `-f /dev/null`, short path
-  (≤107 bytes), kill-server + unlink in `finally`. Never touch the user's default tmux server.
+  (≤107 bytes; bootstrap socket limit matches 107), kill-server + unlink in `finally`, and remove
+  probe-created empty temp roots. Never touch the user's default tmux server.
 - Workspace: image outputs only under repo `out/`; no `/tmp`; secrets never printed (bridge token).
 - rosebutton worktree is damaged (54 zeroed files); don't restore; `git show :path` is the fallback.
 - Host: tmux 3.8 (`mouse on` default), user config prefix `C-Space`/`C-b`, `base-index 1`,

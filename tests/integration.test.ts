@@ -5,7 +5,8 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { REPO_ROOT } from "../src/paths.ts";
 import { extraOptionLines } from "../src/assemble.ts";
@@ -26,19 +27,57 @@ import { emitOmegaGConfig } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import { evaluateAutoresearchEvidence } from "../src/autoresearch/index.ts";
 
-const TMP = resolve(REPO_ROOT, "out", "int-tmp");
+function resolveScratchRoot(): { dir: string; owned: boolean } {
+  const fromEnv = process.env.BETTERMUX_TEST_TMPDIR;
+  if (fromEnv !== undefined && fromEnv.trim() !== "") {
+    const dir = resolve(fromEnv);
+    mkdirSync(dir, { recursive: true });
+    return { dir, owned: false };
+  }
+  const parents = [
+    "/fast/scratch/ufotmux",
+    process.env.XDG_RUNTIME_DIR,
+    join(homedir(), ".cache"),
+  ];
+  for (const parent of parents) {
+    if (parent === undefined || parent.trim() === "") continue;
+    try {
+      mkdirSync(parent, { recursive: true });
+      return { dir: mkdtempSync(join(parent, "bm-integration-")), owned: true };
+    } catch {
+      // try the next short fallback
+    }
+  }
+  throw new Error("no writable short scratch directory; set BETTERMUX_TEST_TMPDIR");
+}
+
+const SCRATCH = resolveScratchRoot();
+const TMP = SCRATCH.dir;
+const CLEANUP_PATHS: string[] = [];
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
+const TMUX_38 = "/usr/bin/tmux";
+const LIVE_MATRIX = [
+  { version: "3.4", bin: TMUX_34, bindings: 260, tables: 4, commands: 90 },
+  { version: "3.7", bin: TMUX_37, bindings: 275, tables: 4, commands: 91 },
+  { version: "3.8", bin: TMUX_38, bindings: 308, tables: 5, commands: 92 },
+] as const;
 
 afterAll(() => {
-  rmSync(TMP, { recursive: true, force: true });
+  for (const target of CLEANUP_PATHS) rmSync(target, { recursive: true, force: true });
+  if (SCRATCH.owned) rmSync(TMP, { recursive: true, force: true });
 });
 
-function runCli(args: string[]) {
+function runCli(args: string[], extraEnv: Record<string, string | undefined> = {}) {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete env[key];
+  }
   return spawnSync("/home/vgpnk/.local/bin/bun", [join(REPO_ROOT, "bin", "bettermux.ts"), ...args], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 60000,
+    env,
   });
 }
 
@@ -118,30 +157,32 @@ describe("fixture pipeline across tmux 3.4 / 3.7 / 3.8", () => {
   }
 });
 
-describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
-  for (const [version, bin, count] of [
-    ["3.4", TMUX_34, 260],
-    ["3.7", TMUX_37, 275],
-  ] as const) {
+describe("live tmux 3.4 / 3.7 / 3.8 probe + isolated apply", () => {
+  for (const { version, bin, bindings, tables, commands } of LIVE_MATRIX) {
     test(`probe + apply on tmux ${version}`, async () => {
       if (!existsSync(bin)) {
         expect(true).toBe(true);
         return;
       }
-      const { raw, cleaned } = await probeTmux(bin, { tempDir: join(TMP, `probe-${version}`) });
+      const { raw, cleaned } = await probeTmux(bin, { tempDir: TMP });
       expect(cleaned).toBe(true);
       const dictionary = await parseDictionary(raw);
       const caps = deriveCapabilities(raw, dictionary);
       caps.tmux.bin = bin;
-      expect(dictionary.bindings.length).toBe(count);
-      expect(caps.probes.decrqss.replied).toBe(version === "3.7");
-      if (version === "3.7") {
+      expect(dictionary.bindings.length).toBe(bindings);
+      expect(Object.keys(dictionary.tables).length).toBe(tables);
+      expect(caps.commands.length).toBe(commands);
+      expect(caps.probes.decrqss.replied).toBe(version !== "3.4");
+      expect(caps.probes.decrqm12.replied).toBe(version !== "3.4");
+      expect(caps.facets.prompt_command_cursor_colour.supported).toBe(version === "3.8");
+      expect(caps.facets.move_table.supported).toBe(version === "3.8");
+      if (version === "3.4") {
+        expect(caps.probes.decrqss.replyHex).toBe("");
+        expect(caps.probes.decrqm12.blink).toBeNull();
+      } else {
         expect(caps.probes.decrqss.cursorStyle).toBe(0);
         expect(caps.probes.decrqss.replyHex).toBe("1b5031247220713020711b5c");
         expect(caps.probes.decrqm12.blink).toBe("steady");
-      } else {
-        expect(caps.probes.decrqss.replyHex).toBe("");
-        expect(caps.probes.decrqm12.replied).toBe(false);
       }
 
       const theme = themeFromColor("#1e90ff");
@@ -153,15 +194,59 @@ describe("live tmux 3.4 / 3.7 probe + isolated apply", () => {
         themeLines: themeLines.lines,
         optionLines: extraOptionLines(options.lines, themeLines.lines),
       });
-      const tmpdir = join(TMP, `apply-${version}`);
-      mkdirSync(tmpdir, { recursive: true });
-      const socket = `bmint-${version.replace(".", "")}-${process.pid}`;
+      const versionTag = version.replace(".", "");
+      const tmpdir = mkdtempSync(join(TMP, "a"));
+      CLEANUP_PATHS.push(tmpdir);
+      const socket = `bmint-${versionTag}-${process.pid}`;
       const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
       expect(install.ok).toBe(true);
       expect(install.errors).toEqual([]);
       expect(install.applied.length).toBeGreaterThan(5);
       const uid = typeof process.getuid === "function" ? process.getuid() : 0;
       expect(existsSync(join(tmpdir, `tmux-${uid}`, socket))).toBe(false);
+    });
+  }
+});
+
+describe("CLI live bootstrap apply across tmux 3.4 / 3.7 / 3.8", () => {
+  for (const { version, bin } of LIVE_MATRIX) {
+    test(`bootstrap --tmux-bin ${version} --apply --json`, () => {
+      if (!existsSync(bin)) {
+        expect(true).toBe(true);
+        return;
+      }
+      const versionTag = version.replace(".", "");
+      const tmpdir = mkdtempSync(join(TMP, "c"));
+      CLEANUP_PATHS.push(tmpdir);
+      const socket = `bmcli${versionTag}-${process.pid}`;
+      const result = runCli(
+        [
+          "bootstrap",
+          "--tmux-bin",
+          bin,
+          "--temp-dir",
+          TMP,
+          "--color",
+          "#1e90ff",
+          "--apply",
+          "--tmpdir",
+          tmpdir,
+          "--socket",
+          socket,
+          "--json",
+        ],
+        { TMPDIR: process.env.BETTERMUX_TEST_TMPDIR ?? TMP },
+      );
+      expect(result.status).toBe(0);
+      const payload = JSON.parse(result.stdout);
+      expect(payload.ok).toBe(true);
+      expect(payload.install.ok).toBe(true);
+      expect(payload.install.applied.length).toBe(11);
+      expect(payload.install.errors).toEqual([]);
+      expect(payload.cleaned).toBe(true);
+      const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+      expect(existsSync(join(tmpdir, `tmux-${uid}`, socket))).toBe(false);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
     });
   }
 });
@@ -211,8 +296,9 @@ describe("spatial + omegag pipeline", () => {
   });
 
   test("themeFromImage reads a PNG pixel and yields a valid theme", async () => {
-    mkdirSync(TMP, { recursive: true });
-    const pngPath = join(TMP, "pixel.png");
+    const workDir = mkdtempSync(join(TMP, "w"));
+    CLEANUP_PATHS.push(workDir);
+    const pngPath = join(workDir, "pixel.png");
     // Runtime-selected sibling checkout module path; static import cannot resolve it.
     const { encodePng } = await import(join("/home/vgpnk/Projects/rosebuttonxxt", "tools/png.mjs"));
     const width = 32;
@@ -271,8 +357,9 @@ describe("autoresearch evidence contract", () => {
   });
 
   test("CLI offline verify-autoresearch accepts a clean summary", () => {
-    mkdirSync(TMP, { recursive: true });
-    const summaryPath = join(TMP, "summary.json");
+    const workDir = mkdtempSync(join(TMP, "r"));
+    CLEANUP_PATHS.push(workDir);
+    const summaryPath = join(workDir, "summary.json");
     writeFileSync(summaryPath, JSON.stringify(clean));
     const result = runCli(["verify-autoresearch", "--summary", summaryPath, "--json"]);
     expect(result.status).toBe(0);
@@ -298,11 +385,12 @@ describe("CLI smoke tests", () => {
     expect(themeRes.status).toBe(0);
     expect(JSON.parse(themeRes.stdout).theme.base.hex6).toBe("#1e90ff");
 
-    mkdirSync(TMP, { recursive: true });
-    const outRel = "out/int-tmp/bettermux-cli.conf";
-    const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outRel, "--json"]);
+    const workDir = mkdtempSync(join(TMP, "o"));
+    CLEANUP_PATHS.push(workDir);
+    const outPath = join(workDir, "bettermux-cli.conf");
+    const bootRes = runCli(["bootstrap", "--fixture", "3.4", "--color", "#1e90ff", "--out", outPath, "--json"]);
     expect(bootRes.status).toBe(0);
-    const conf = readFileSync(join(REPO_ROOT, outRel), "utf8");
+    const conf = readFileSync(outPath, "utf8");
     expect(conf).toContain("set -g cursor-style block");
     expect(conf).not.toContain("prompt-cursor-");
     expect(conf).toContain("bind-key -T prefix");

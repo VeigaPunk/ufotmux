@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { afterAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import {
   TMUX_FACET_NAMES,
   compareVersions,
@@ -23,7 +24,37 @@ type FixtureVersion = "3.4" | "3.7" | "3.8";
 
 const BIN_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const BIN_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
-const SCRATCH_TMP = "/fast/scratch/ufotmux/leads/tmux-core/tmp";
+
+function resolveScratchRoot(): { dir: string; owned: boolean } {
+  const fromEnv = process.env.BETTERMUX_TEST_TMPDIR;
+  if (fromEnv !== undefined && fromEnv.trim() !== "") {
+    const dir = resolve(fromEnv);
+    mkdirSync(dir, { recursive: true });
+    return { dir, owned: false };
+  }
+  const parents = [
+    "/fast/scratch/ufotmux",
+    process.env.XDG_RUNTIME_DIR,
+    join(homedir(), ".cache"),
+  ];
+  for (const parent of parents) {
+    if (parent === undefined || parent.trim() === "") continue;
+    try {
+      mkdirSync(parent, { recursive: true });
+      return { dir: mkdtempSync(join(parent, "bm-tmux-")), owned: true };
+    } catch {
+      // try the next short fallback
+    }
+  }
+  throw new Error("no writable short scratch directory; set BETTERMUX_TEST_TMPDIR");
+}
+
+const SCRATCH = resolveScratchRoot();
+const SCRATCH_TMP = SCRATCH.dir;
+
+afterAll(() => {
+  if (SCRATCH.owned) rmSync(SCRATCH_TMP, { recursive: true, force: true });
+});
 
 const EXPECTED_FACETS: Record<FixtureVersion, Record<string, boolean>> = {
   "3.4": {
@@ -98,14 +129,8 @@ async function fixtureCapabilities(
 }
 
 function liveTempDir(): string {
-  try {
-    mkdirSync(SCRATCH_TMP, { recursive: true });
-    return SCRATCH_TMP;
-  } catch {
-    const fallback = join(process.cwd(), "out", "probe-tmp");
-    mkdirSync(fallback, { recursive: true });
-    return fallback;
-  }
+  mkdirSync(SCRATCH_TMP, { recursive: true });
+  return SCRATCH_TMP;
 }
 
 function emittedOptionNames(lines: string[]): string[] {
@@ -449,9 +474,38 @@ describe("live probe", () => {
     await expect(probeTmux(BIN_34, { tempDir })).rejects.toThrow(/90-byte limit/);
   });
 
+  test("does not silently override an over-long BETTERMUX_PROBE_TMPDIR", async () => {
+    const tempDir = join(liveTempDir(), "x".repeat(60));
+    const previous = process.env.BETTERMUX_PROBE_TMPDIR;
+    process.env.BETTERMUX_PROBE_TMPDIR = tempDir;
+    try {
+      await expect(probeTmux(BIN_34)).rejects.toThrow(/90-byte limit/);
+      expect(existsSync(tempDir)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.BETTERMUX_PROBE_TMPDIR;
+      else process.env.BETTERMUX_PROBE_TMPDIR = previous;
+    }
+  });
+
+  test.skipIf(!existsSync(BIN_34))("removes a probe-created temp root after cleanup", async () => {
+    const tempDir = join(liveTempDir(), "fresh");
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const previewTmpDir = join(tempDir, `tmux-${process.pid}-00`);
+    const socketPath = join(previewTmpDir, `tmux-${uid}`, `bm-${process.pid}-00`);
+    if (Buffer.byteLength(previewTmpDir) > 90 || Buffer.byteLength(socketPath) > 107) return;
+    rmSync(tempDir, { recursive: true, force: true });
+    try {
+      const { cleaned } = await probeTmux(BIN_34, { tempDir });
+      expect(cleaned).toBe(true);
+      expect(existsSync(tempDir)).toBe(false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test.skipIf(!existsSync(BIN_34))("tmux 3.4 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const before = readdirSync(tempDir).filter((name) => name.startsWith(`tmux-${process.pid}-`));
     const { raw, cleaned } = await probeTmux(BIN_34, { tempDir });
     expect(cleaned).toBe(true);
     expect(raw.version).toBe("tmux 3.4");
@@ -470,13 +524,13 @@ describe("live probe", () => {
     expect(caps.facets.move_table.supported).toBe(false);
     expect(caps.facets.theme_colors.supported).toBe(false);
     expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const after = readdirSync(tempDir).filter((name) => name.startsWith(`tmux-${process.pid}-`));
     expect(after).toEqual(before);
   });
 
   test.skipIf(!existsSync(BIN_37))("tmux 3.7 isolated probe", async () => {
     const tempDir = liveTempDir();
-    const before = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const before = readdirSync(tempDir).filter((name) => name.startsWith(`tmux-${process.pid}-`));
     const { raw, cleaned } = await probeTmux(BIN_37, { tempDir });
     expect(cleaned).toBe(true);
     expect(raw.version).toBe("tmux 3.7");
@@ -507,7 +561,7 @@ describe("live probe", () => {
     expect(caps.facets.extended_keys_format.supported).toBe(true);
     expect(caps.facets.theme_colors.supported).toBe(false);
     expect(caps.facets.mouse_default_on.supported).toBe(false);
-    const after = readdirSync(tempDir).filter((name) => name.startsWith("tmux-"));
+    const after = readdirSync(tempDir).filter((name) => name.startsWith(`tmux-${process.pid}-`));
     expect(after).toEqual(before);
   });
 });

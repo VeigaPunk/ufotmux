@@ -18,7 +18,7 @@ import {
 
 const WORKTREE_ROOT = resolve(import.meta.dir, "..");
 const WORKTREE_OUT_TMP = join(WORKTREE_ROOT, "out", "test-tmp");
-const LANE_SCRATCH_TMP = "/fast/scratch/ufotmux/leads/autoresearch/test-tmp";
+const LANE_SCRATCH_TMP = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux/leads/autoresearch/test-tmp";
 const CLI_SCRIPT = join(WORKTREE_ROOT, "scripts", "verify-autoresearch.ts");
 
 const createdDirs: string[] = [];

@@ -1,13 +1,44 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { TMUX_FACET_NAMES } from "../src/contracts.ts";
 import type { BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
 import { applyConfigToServer, normalizeBindingKey, planBindings, renderConfig } from "../src/bootstrap/index.ts";
 
-const SCRATCH_ROOT = "/fast/scratch/ufotmux/leads/bootstrap/tmp";
+function resolveScratchRoot(): { dir: string; owned: boolean } {
+  const fromEnv = process.env.BETTERMUX_TEST_TMPDIR;
+  if (fromEnv !== undefined && fromEnv.trim() !== "") {
+    const dir = resolve(fromEnv);
+    mkdirSync(dir, { recursive: true });
+    return { dir, owned: false };
+  }
+  const parents = [
+    "/fast/scratch/ufotmux",
+    process.env.XDG_RUNTIME_DIR,
+    join(homedir(), ".cache"),
+  ];
+  for (const parent of parents) {
+    if (parent === undefined || parent.trim() === "") continue;
+    try {
+      mkdirSync(parent, { recursive: true });
+      return { dir: mkdtempSync(join(parent, "bm-bootstrap-")), owned: true };
+    } catch {
+      // try the next short fallback
+    }
+  }
+  throw new Error("no writable short scratch directory; set BETTERMUX_TEST_TMPDIR");
+}
+
+const SCRATCH = resolveScratchRoot();
+const SCRATCH_ROOT = SCRATCH.dir;
+
+afterAll(() => {
+  if (SCRATCH.owned) rmSync(SCRATCH_ROOT, { recursive: true, force: true });
+});
+
 const LIVE_BINS = [
   {
     version: "3.4",
@@ -21,7 +52,17 @@ const LIVE_BINS = [
     minor: 7,
     path: "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux",
   },
-].filter((entry) => existsSync(entry.path));
+  {
+    version: "3.8",
+    major: 3,
+    minor: 8,
+    path: "/usr/bin/tmux",
+  },
+].filter((entry) => {
+  if (!existsSync(entry.path)) return false;
+  const version = spawnSync(entry.path, ["-V"], { encoding: "utf8", timeout: 3000 });
+  return version.status === 0 && version.stdout.trim() === `tmux ${entry.version}`;
+});
 
 const ENTRY_CANDIDATES = [
   "b",
@@ -404,14 +445,15 @@ describe("applyConfigToServer validation", () => {
 });
 
 if (LIVE_BINS.length === 0) {
-  test.skip("applyConfigToServer live tmux 3.4/3.7", () => {});
+  test.skip("applyConfigToServer live tmux 3.4/3.7/3.8", () => {});
 }
 
 for (const entry of LIVE_BINS) {
   test(`applyConfigToServer applies and verifies config on tmux ${entry.version}`, async () => {
     mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `live-${entry.version.replace(".", "")}-`));
-    const socket = `bm${entry.version.replace(".", "")}-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const versionTag = entry.version.replace(".", "");
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `l${versionTag}-`));
+    const socket = `bm${versionTag}-${randomBytes(4).toString("hex")}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
     try {
@@ -448,6 +490,7 @@ for (const entry of LIVE_BINS) {
 
       expect(existsSync(socketFile)).toBe(false);
       expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
 
       const probe = spawnSync(entry.path, ["-L", socket, "has-session"], {
         env: tmuxEnv(tmpdir),
@@ -463,8 +506,9 @@ for (const entry of LIVE_BINS) {
 
   test(`applyConfigToServer reports invalid config on tmux ${entry.version}`, async () => {
     mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `bad-${entry.version.replace(".", "")}-`));
-    const socket = `bmbad${entry.version.replace(".", "")}-${process.pid}-${randomBytes(4).toString("hex")}`;
+    const versionTag = entry.version.replace(".", "");
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `b${versionTag}-`));
+    const socket = `bmb${versionTag}-${randomBytes(3).toString("hex")}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
     try {
@@ -484,6 +528,7 @@ for (const entry of LIVE_BINS) {
       expect(result.errors.join("\n")).toContain("invalid option");
       expect(existsSync(socketFile)).toBe(false);
       expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
       const probe = spawnSync(entry.path, ["-L", socket, "has-session"], {
         env: tmuxEnv(tmpdir),
         encoding: "utf8",
@@ -491,6 +536,40 @@ for (const entry of LIVE_BINS) {
       });
       expect(probe.status).not.toBe(0);
       expect(existsSync(socketFile)).toBe(false);
+    } finally {
+      rmSync(tmpdir, { recursive: true, force: true });
+    }
+  });
+
+  test(`applyConfigToServer rejects an unbound prefix entry on tmux ${entry.version}`, async () => {
+    mkdirSync(SCRATCH_ROOT, { recursive: true });
+    const versionTag = entry.version.replace(".", "");
+    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `p${versionTag}-`));
+    const socket = `bmp${versionTag}-${randomBytes(3).toString("hex")}`;
+    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+    const socketFile = join(tmpdir, `tmux-${uid}`, socket);
+    try {
+      const conf =
+        [
+          "unbind-key -a -T bettermux",
+          "bind-key -T bettermux c new-window",
+          "bind-key -T bettermux x kill-pane",
+          "bind-key -T prefix a switch-client -T bettermux",
+          "unbind-key -T prefix a",
+        ].join("\n") + "\n";
+      const result = await applyConfigToServer({
+        bin: entry.path,
+        socket,
+        tmpdir,
+        conf,
+        timeoutMs: 8000,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.errors).toContain("prefix binding not applied: a");
+      expect(result.applied).toEqual(["c", "x"]);
+      expect(existsSync(socketFile)).toBe(false);
+      expect(readdirSync(tmpdir).filter((name) => name.startsWith("bettermux-"))).toEqual([]);
+      expect(existsSync(join(tmpdir, `tmux-${uid}`))).toBe(false);
     } finally {
       rmSync(tmpdir, { recursive: true, force: true });
     }
