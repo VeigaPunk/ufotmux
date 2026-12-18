@@ -7,8 +7,9 @@
  * Forbidden 3.7-only surface: `new-pane`, `copy-mode -d/-S`, mirrored layouts.
  *
  * Target convention: `SpatialActionTarget.window` may be either a bare window index
- * (`"0"`) or an already-qualified window target (`"main:0"`). Pane commands target
- * `<session>:<window>`; window commands target `<session>`.
+ * (`"0"`) or an already-qualified window target (`"main:0"`). Pane and window
+ * commands target `<session>:<window>`; geometry-resolved touch commands target the
+ * unambiguous global pane id `%<id>`.
  */
 import type {
   PaneRect,
@@ -102,6 +103,11 @@ const NAV_FLAGS: Readonly<Record<string, string>> = {
   right: "-R",
 };
 
+function navFlagFor(value: unknown): string | null {
+  if (typeof value !== "string" || value === "none") return null;
+  return Object.hasOwn(NAV_FLAGS, value) ? NAV_FLAGS[value]! : null;
+}
+
 const SAFE_ARG = /^[A-Za-z0-9_@%+=:.,\/-]+$/;
 
 /** Quote one word inside a nested tmux command string (e.g. if-shell branches). */
@@ -119,7 +125,7 @@ function makeAction(argv: string[], reason: string): TmuxAction {
   return { kind: "tmux-command", argv, reason };
 }
 
-/** Resolve `<session>:<window>` for pane commands, accepting a pre-qualified window. */
+/** Resolve `<session>:<window>` for pane and window commands, accepting a pre-qualified window. */
 function paneWindow(target: SpatialActionTarget): string {
   return target.window.includes(":") ? target.window : `${target.session}:${target.window}`;
 }
@@ -157,10 +163,11 @@ export function classifyStickAxis(stick: SpatialStick): StickAxis | null {
  * fields are none/unknown.
  */
 export function mapNavAction(snapshot: SpatialSnapshot, target: SpatialActionTarget): TmuxAction | null {
-  const source = snapshot.dpad !== undefined && snapshot.dpad !== "none" ? snapshot.dpad : snapshot.nav;
-  if (source === undefined || source === null || source === "none") return null;
-  const flag = Object.hasOwn(NAV_FLAGS, source) ? NAV_FLAGS[source] : undefined;
-  if (flag === undefined) return null;
+  const dpad = typeof snapshot.dpad === "string" ? snapshot.dpad : "";
+  const source = navFlagFor(dpad) !== null ? dpad : snapshot.nav;
+  if (typeof source !== "string" || source === "none") return null;
+  const flag = navFlagFor(source);
+  if (flag === null) return null;
   return makeAction(["select-pane", "-t", paneWindow(target), flag], `nav ${source} -> select-pane ${flag}`);
 }
 
@@ -367,7 +374,7 @@ export function mapTiltAction(
   }
 }
 
-function normalizeZone(zone: unknown, cellX: number, cellY: number): string | null {
+function normalizeZone(zone: unknown, cellX: number, cellY: number): string {
   if (typeof zone === "string") {
     const lower = zone.trim().toLowerCase();
     if (Object.hasOwn(TOUCH_ZONE_TOKENS, lower)) return lower;
@@ -407,16 +414,23 @@ function zoneToCell(zone: string | null): { x: number; y: number } | null {
   return null;
 }
 
-function paneId(id: string): string {
-  return id.startsWith("%") ? id : `%${id}`;
+/** Canonical tmux pane id (`%<n>`); accepts bare decimal digits from `PaneRect.id`. */
+function normalizePaneId(id: string): string | null {
+  const match = /^%?(\d+)$/.exec(id.trim());
+  return match === null ? null : `%${Number(match[1])}`;
+}
+
+function comparePaneIds(a: string, b: string): number {
+  const an = normalizePaneId(a);
+  const bn = normalizePaneId(b);
+  if (an !== null && bn !== null) return Number(an.slice(1)) - Number(bn.slice(1));
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function compareRects(a: PaneRect, b: PaneRect): number {
   if (a.top !== b.top) return a.top - b.top;
   if (a.left !== b.left) return a.left - b.left;
-  const aid = paneId(a.id);
-  const bid = paneId(b.id);
-  return aid < bid ? -1 : aid > bid ? 1 : 0;
+  return comparePaneIds(a.id, b.id);
 }
 
 function choosePane(rects: PaneRect[], x: number, y: number): PaneRect | null {
@@ -427,7 +441,8 @@ function choosePane(rects: PaneRect[], x: number, y: number): PaneRect | null {
       Number.isFinite(r.width) &&
       Number.isFinite(r.height) &&
       r.width > 0 &&
-      r.height > 0,
+      r.height > 0 &&
+      normalizePaneId(r.id) !== null,
   );
   if (valid.length === 0) return null;
   const containing = valid.filter(
@@ -472,9 +487,9 @@ export function mapTouchAction(
   const touch = touches[0];
   if (touch === undefined) return null;
 
-  const { cellX, cellY } = touchCell(touch, typeof touch.zone === "string" ? touch.zone.toLowerCase() : null);
+  const touchZone = typeof touch.zone === "string" ? touch.zone.trim().toLowerCase() : null;
+  const { cellX, cellY } = touchCell(touch, touchZone);
   const zone = normalizeZone(touch.zone, cellX, cellY);
-  if (zone === null) return null;
 
   const rects = opts.paneRects;
   const size = opts.windowSize;
@@ -494,10 +509,11 @@ export function mapTouchAction(
     const x = clamp(Math.floor(gx * width), 0, width - 1);
     const y = clamp(Math.floor(gy * height), 0, height - 1);
     const chosen = choosePane(rects, x, y);
-    if (chosen !== null) {
+    const chosenId = chosen === null ? null : normalizePaneId(chosen.id);
+    if (chosen !== null && chosenId !== null) {
       return makeAction(
-        ["select-pane", "-t", paneId(chosen.id)],
-        `touch ${zone} cell(${cellX},${cellY}) -> point(${x},${y}) -> pane ${paneId(chosen.id)}`,
+        ["select-pane", "-t", chosenId],
+        `touch ${zone} cell(${cellX},${cellY}) -> point(${x},${y}) -> pane ${chosenId}`,
       );
     }
   }
@@ -514,7 +530,7 @@ export function mapTouchAction(
 interface ButtonMapping {
   readonly id: string;
   readonly names: readonly string[];
-  readonly build: (win: string, session: string) => TmuxAction;
+  readonly build: (win: string) => TmuxAction;
 }
 
 interface MappedButton {
@@ -525,9 +541,9 @@ interface MappedButton {
 /**
  * Safe non-destructive button table (fixed order, independent of snapshot.buttons order):
  *   dpad.up/down/left/right -> select-pane -t <win> -U/-D/-L/-R
- *   shoulder.l1            -> previous-window -t <session>
- *   shoulder.r1            -> next-window -t <session>
- *   stick.l3               -> last-window -t <session>
+ *   shoulder.l1            -> previous-window -t <session>:<window>
+ *   shoulder.r1            -> next-window -t <session>:<window>
+ *   stick.l3               -> last-window -t <session>:<window>
  *   touchpad.click         -> copy-mode -t <win>
  *   face.bottom            -> display-message -t <win> bettermux
  *   face.right             -> resize-pane -Z -t <win>
@@ -558,18 +574,17 @@ const BUTTON_MAPPINGS: readonly ButtonMapping[] = [
   {
     id: "shoulder.l1",
     names: ["shoulder.l1", "l1"],
-    build: (_win, session) =>
-      makeAction(["previous-window", "-t", session], "button shoulder.l1 -> previous-window"),
+    build: (win) => makeAction(["previous-window", "-t", win], "button shoulder.l1 -> previous-window"),
   },
   {
     id: "shoulder.r1",
     names: ["shoulder.r1", "r1"],
-    build: (_win, session) => makeAction(["next-window", "-t", session], "button shoulder.r1 -> next-window"),
+    build: (win) => makeAction(["next-window", "-t", win], "button shoulder.r1 -> next-window"),
   },
   {
     id: "stick.l3",
     names: ["stick.l3", "l3"],
-    build: (_win, session) => makeAction(["last-window", "-t", session], "button stick.l3 -> last-window"),
+    build: (win) => makeAction(["last-window", "-t", win], "button stick.l3 -> last-window"),
   },
   {
     id: "touchpad.click",
@@ -593,11 +608,10 @@ function mappedButtons(snapshot: SpatialSnapshot, target: SpatialActionTarget): 
   const active = new Set(snapshot.buttons ?? []);
   if (active.size === 0) return [];
   const win = paneWindow(target);
-  const session = target.session;
   const mapped: MappedButton[] = [];
   for (const mapping of BUTTON_MAPPINGS) {
     if (mapping.names.some((name) => active.has(name))) {
-      mapped.push({ id: mapping.id, action: mapping.build(win, session) });
+      mapped.push({ id: mapping.id, action: mapping.build(win) });
     }
   }
   return mapped;
@@ -644,7 +658,7 @@ export function actionsForSnapshot(
     entries.push(held === undefined ? { action } : { action, held });
   };
 
-  const dpadKnown = snapshot.dpad !== "none" && Object.hasOwn(NAV_FLAGS, snapshot.dpad);
+  const dpadKnown = navFlagFor(snapshot.dpad) !== null;
   for (const entry of mappedButtons(snapshot, target)) {
     if (dpadKnown && entry.id.startsWith("dpad.")) continue;
     push(entry.action);
@@ -654,16 +668,21 @@ export function actionsForSnapshot(
   const right = snapshot.sticks?.right;
   const leftAxis = left === undefined ? null : classifyStickAxis(left);
   const rightAxis = right === undefined ? null : classifyStickAxis(right);
-  const shoulderHeld =
-    snapshot.buttons?.some((name) => name === "shoulder.l1" || name === "shoulder.r1" || name === "l1" || name === "r1") ??
-    false;
+  const stickPlan = stickEntries(snapshot, target, { inCopyMode: opts.inCopyMode });
   let navAction: TmuxAction | null;
   if (dpadKnown) {
     navAction = mapNavAction(snapshot, target);
-  } else if (leftAxis !== null) {
-    const attributableToResize = shoulderHeld && snapshot.nav === left?.dir;
-    navAction = attributableToResize ? null : mapNavAction(snapshot, target);
-  } else if (rightAxis !== null && snapshot.nav === right?.dir) {
+  } else if (
+    leftAxis !== null &&
+    stickPlan.some((entry) => entry.held.source === "stick.left") &&
+    snapshot.nav === left?.dir
+  ) {
+    navAction = null;
+  } else if (
+    rightAxis !== null &&
+    stickPlan.some((entry) => entry.held.source === "stick.right") &&
+    snapshot.nav === right?.dir
+  ) {
     navAction = null;
   } else {
     navAction = mapNavAction(snapshot, target);
@@ -671,7 +690,7 @@ export function actionsForSnapshot(
   push(navAction);
   push(mapTouchAction(snapshot, target, { paneRects: opts.paneRects, windowSize: opts.windowSize }));
   push(mapTiltAction(snapshot, target, { previousTiltClass: opts.previousTiltClass }));
-  for (const entry of stickEntries(snapshot, target, { inCopyMode: opts.inCopyMode })) {
+  for (const entry of stickPlan) {
     push(entry.action, entry.held);
   }
 
