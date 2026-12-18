@@ -176,13 +176,6 @@ interface PrefixConversion {
   error?: string;
 }
 
-const UNSHIFTED_SINGLE_CHARS = ";[]\\'/-=,.`";
-const SHIFTED_SINGLE_SYMBOLS: Record<string, string> = {
-  "!": "1", "@": "2", "#": "3", $: "4", "%": "5", "^": "6", "&": "7", "*": "8",
-  "(": "9", ")": "0", "{": "[", "}": "]", "|": "\\", ":": ";", '"': "'", "<": ",",
-  ">": ".", "?": "/", "_": "-", "+": "=", "~": "`",
-};
-
 /**
  * Convert tmux prefix notation (`C-Space`, `C-b`, `M-C-a`, `M-&`) to omegag
  * plus notation accepted by both Rust `keys::parse_combo` and
@@ -198,6 +191,7 @@ function convertTmuxPrefix(rawPrefix: string): PrefixConversion {
       ? { value: null, error: `unsupported tmux prefix "${rawPrefix}"` }
       : { value: raw };
   }
+  const parsedRaw = parseOmegaGCombo(raw);
   let rest = raw;
   const mods: string[] = [];
   for (;;) {
@@ -219,39 +213,17 @@ function convertTmuxPrefix(rawPrefix: string): PrefixConversion {
   }
   let converted: string;
   if (mods.length === 0) {
-    converted = rest;
+    converted = raw;
+  } else if (mods.includes("Ctrl")) {
+    converted = [...mods, rest].join("+");
+  } else if (parsedRaw !== null) {
+    // tmux `M-`/`S-`/`M-S-` expand single characters (`M-A` -> Alt+Shift+a,
+    // `M-!` -> Alt+Shift+1), so rebuild from the parsed key ids to keep Shift.
+    converted = parsedRaw
+      .map((id) => (id.startsWith("Char:") ? id.slice(5) : id))
+      .join("+");
   } else {
-    const chars = Array.from(rest);
-    let keyToken = rest;
-    let needsShift = false;
-    if (chars.length === 1) {
-      const c = chars[0]!;
-      const ctrl = mods.includes("Ctrl");
-      if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) {
-        keyToken = c;
-      } else if (ctrl && c >= "A" && c <= "Z") {
-        // omegag tmux_ctrl_key lowercases ASCII letters (no implicit Shift);
-        // keep the legacy emitted casing, which parses to the same key.
-        keyToken = c;
-      } else if (UNSHIFTED_SINGLE_CHARS.includes(c)) {
-        keyToken = c;
-      } else if (ctrl) {
-        // C- with shifted symbols/non-ASCII is rejected by omegag tmux_ctrl_key.
-        return { value: null, error: `unsupported tmux prefix "${rawPrefix}"` };
-      } else if (c >= "A" && c <= "Z") {
-        keyToken = c.toLowerCase();
-        needsShift = true;
-      } else if (SHIFTED_SINGLE_SYMBOLS[c] !== undefined) {
-        keyToken = SHIFTED_SINGLE_SYMBOLS[c]!;
-        needsShift = true;
-      } else {
-        return { value: null, error: `unsupported tmux prefix "${rawPrefix}"` };
-      }
-    }
-    const tokens = [...mods];
-    if (needsShift && !tokens.includes("Shift")) tokens.push("Shift");
-    tokens.push(keyToken);
-    converted = tokens.join("+");
+    converted = [...mods, rest].join("+");
   }
   if (parseOmegaGCombo(converted) === null) {
     return { value: null, error: `unsupported tmux prefix "${rawPrefix}"` };
@@ -496,30 +468,54 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
     const longKey = `${control}_long`;
     const longValue = buttons[longKey]!;
     if (longValue === "") continue;
-    const longCheck = validateOmegaGAction(longValue);
-    if (!longCheck.ok || hasUnpairedSurrogate(longValue) || longValue.includes("\0")) {
-      warnings.push(
-        `invalid button "${longKey}" action ${JSON.stringify(longValue)}; clearing`,
-      );
-      buttons[longKey] = "";
-      continue;
-    }
     const baseValue = buttons[control]!;
-    const baseKind = baseValue === "" ? "empty" : validateOmegaGAction(baseValue).kind;
-    if (baseKind === "hold" || baseKind === "repeat") {
-      warnings.push(
-        `button "${longKey}" ignored for hold:/repeat: base mapping; clearing`,
-      );
-      buttons[longKey] = "";
-      continue;
+    if (baseValue !== "") {
+      const baseValidation = validateOmegaGAction(baseValue);
+      if (baseValidation.kind === "hold" || baseValidation.kind === "repeat") {
+        warnings.push(
+          `button "${longKey}" ignored: base "${control}" is a ${baseValidation.kind}: mapping`,
+        );
+        buttons[longKey] = "";
+        continue;
+      }
     }
+    const longCheck = validateOmegaGAction(longValue);
     if (
       longCheck.kind === "hold" ||
       longCheck.kind === "repeat" ||
       longCheck.kind === "profile"
     ) {
       warnings.push(
-        `button "${longKey}" ignored: _long requires a fire-once or mouse mapping; clearing`,
+        `button "${longKey}" ignored: ${longCheck.kind}: mappings cannot be used for long press`,
+      );
+      buttons[longKey] = "";
+    }
+  }
+
+  for (const control of OMEGAG_BUTTON_CONTROLS) {
+    const longKey = `${control}_long`;
+    let long = buttons[longKey]!;
+    if (long === "") continue;
+    const base = buttons[control]!;
+    if (base !== "") {
+      const baseValidation = validateOmegaGAction(base);
+      if (baseValidation.kind === "hold" || baseValidation.kind === "repeat") {
+        warnings.push(
+          `button "${longKey}" ignored: base "${control}" is a ${baseValidation.kind}: mapping`,
+        );
+        buttons[longKey] = "";
+        long = "";
+      }
+    }
+    if (long === "") continue;
+    const longValidation = validateOmegaGAction(long);
+    if (
+      longValidation.kind === "hold" ||
+      longValidation.kind === "repeat" ||
+      longValidation.kind === "profile"
+    ) {
+      warnings.push(
+        `button "${longKey}" ignored: ${longValidation.kind}: mappings cannot be used for long press`,
       );
       buttons[longKey] = "";
     }

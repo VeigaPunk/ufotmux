@@ -474,12 +474,12 @@ describe("emitOmegaGConfig", () => {
     ).toBe(true);
     expect(
       result.warnings.some(
-        (w) => w.includes('button "l1_long"') && w.includes("hold:/repeat:"),
+        (w) => w.includes('button "l1_long"') && w.includes('base "l1" is a hold: mapping'),
       ),
     ).toBe(true);
     expect(
       result.warnings.some(
-        (w) => w.includes('button "l2_long"') && w.includes("fire-once or mouse"),
+        (w) => w.includes('button "l2_long"') && w.includes("profile: mappings cannot be used for long press"),
       ),
     ).toBe(true);
     for (const value of Object.values(parsed.buttons)) {
@@ -795,8 +795,10 @@ describe("checkOmegaGKeyCompat", () => {
       "WheelDownStatus",
       "DoubleClick1Pane",
       "TripleClick1Pane",
+      "SecondClick1Pane",
       "M-MouseDown3Pane",
       "C-MouseDown1Pane",
+      "M-SecondClick1Status",
       "MouseDragEnd1Pane",
     ];
     const report = checkOmegaGKeyCompat(tokens);
@@ -805,7 +807,69 @@ describe("checkOmegaGKeyCompat", () => {
     expect(report.accepted).toEqual([]);
     expect(isOmegaGMouseToken("M-WheelUpPane")).toBe(true);
     expect(isOmegaGMouseToken("C-MouseDown1Status")).toBe(true);
+    expect(isOmegaGMouseToken("SecondClick1Pane")).toBe(true);
+    expect(isOmegaGMouseToken("MouseDown1ScrollbarSlider")).toBe(true);
+    expect(isOmegaGMouseToken("MouseDown1Empty")).toBe(true);
     expect(isOmegaGMouseToken("C-a")).toBe(false);
+    expect(isOmegaGMouseToken("Mouse")).toBe(false);
+    expect(isOmegaGMouseToken("MouseDown1")).toBe(false);
+    expect(isOmegaGMouseToken("WheelFooPane")).toBe(false);
+    expect(isOmegaGMouseToken("MouseDown4Pane")).toBe(false);
+  });
+
+  test("canonicalizes VK names and raw codes to the alias key ids", () => {
+    expect(parseOmegaGCombo("VK_LWIN")).toEqual(["Super"]);
+    expect(parseOmegaGCombo("vk:0x5B")).toEqual(["Super"]);
+    expect(parseOmegaGCombo("vk:91")).toEqual(["Super"]);
+    expect(parseOmegaGCombo("VK_LSHIFT")).toEqual(["Shift"]);
+    expect(parseOmegaGCombo("vk:0xA0")).toEqual(["Shift"]);
+    expect(parseOmegaGCombo("VK_LCONTROL")).toEqual(["Ctrl"]);
+    expect(parseOmegaGCombo("vk:0xA1")).toEqual(["Ctrl"]);
+    expect(parseOmegaGCombo("VK_A")).toEqual(["Char:a"]);
+    expect(parseOmegaGCombo("vk:0x41")).toEqual(["Char:a"]);
+    expect(parseOmegaGCombo("VK_OEM_1")).toEqual(["Char:;"]);
+    expect(parseOmegaGCombo("vk:0xBA")).toEqual(["Char:;"]);
+    expect(parseOmegaGCombo("vk:0x0D")).toEqual(["Enter"]);
+    expect(parseOmegaGCombo("VK_NUMPAD7")).toEqual(["Kp7"]);
+    expect(parseOmegaGCombo("vk:0x67")).toEqual(["Kp7"]);
+    expect(parseOmegaGCombo("VK_OEM_102")).toEqual(["Iso102nd"]);
+    expect(parseOmegaGCombo("vk:0xE2")).toEqual(["Iso102nd"]);
+    expect(parseOmegaGCombo("VK_RETURN")).toEqual(parseOmegaGCombo("enter"));
+  });
+
+  test("trims + parts with Rust White_Space semantics, not JS trim", () => {
+    for (const token of [
+      "Ctrl+\uFEFFa",
+      "Ctrl+a\uFEFF",
+      "\uFEFFCtrl+a",
+      "a+\uFEFFb",
+      "Ctrl+\uFEFFSpace",
+    ]) {
+      expect(parseOmegaGCombo(token), token).toBeNull();
+    }
+    for (const token of [
+      "Ctrl+\u0085a",
+      "Ctrl+a\u0085",
+      "\u0085Ctrl+a",
+      "a+\u0085b",
+      "Ctrl+\u0085Space",
+      "Ctrl+\u00A0a",
+    ]) {
+      expect(parseOmegaGCombo(token), token).not.toBeNull();
+    }
+  });
+
+  test("matches measured 3.8 fixture counts via 3.8 key families", () => {
+    const tokens = fixtureTokens("3.8");
+    const all = checkOmegaGKeyCompat(tokens.all, { version: "3.8" });
+    expect(tokens.all.length).toBe(190);
+    expect([all.accepted.length, all.mouse.length, all.rejected.length]).toEqual([147, 32, 11]);
+    expect([...all.rejected].sort()).toEqual(
+      ['"M-{"', '"M-}"', "BTab", "C-M-Down", "C-M-Up", "C-M-b", "C-M-f", "C-[", "DC", "NPage", "PPage"].sort(),
+    );
+    const prefix = checkOmegaGKeyCompat(tokens.prefix, { version: "3.8" });
+    expect([prefix.accepted.length, prefix.mouse.length, prefix.rejected.length]).toEqual([90, 0, 3]);
+    expect([...prefix.rejected].sort()).toEqual(["BTab", "DC", "PPage"]);
   });
 
   test("rejects the measured grammar gaps", () => {
@@ -910,6 +974,26 @@ describe("checkOmegaGKeyCompat", () => {
       mouse: ["MouseDown1Pane"],
     });
   });
+
+  test("rejects Object.prototype names instead of leaking inherited properties", () => {
+    for (const token of [
+      "constructor",
+      "__proto__",
+      "toString",
+      "hasOwnProperty",
+      "vk_constructor",
+      "vk___proto__",
+      "C-constructor",
+      "M-__proto__",
+      "a+constructor",
+      "Ctrl+constructor",
+    ]) {
+      expect(parseOmegaGCombo(token), token).toBeNull();
+    }
+    const report = checkOmegaGKeyCompat(["constructor", "__proto__", "vk_constructor", "C-a"]);
+    expect(report.accepted).toEqual(["C-a"]);
+    expect(report.rejected).toEqual(["constructor", "__proto__", "vk_constructor"]);
+  });
 });
 
 describe("actions", () => {
@@ -939,6 +1023,17 @@ describe("actions", () => {
     expect(() => tokenizeOmegaGArgv('send-keys "unterminated')).toThrow();
     expect(() => tokenizeOmegaGArgv("send-keys foo\\")).toThrow();
     expect(() => tokenizeOmegaGArgv('send-keys "foo\\')).toThrow();
+
+    // Rust char::is_whitespace: U+0085 splits, U+FEFF stays literal.
+    expect(tokenizeOmegaGArgv("a\u0085b")).toEqual(["a", "b"]);
+    expect(tokenizeOmegaGArgv("a\uFEFFb")).toEqual(["a\uFEFFb"]);
+    expect(quoteOmegaGArgv(["a\u0085b"])).toBe("'a\u0085b'");
+    expect(tokenizeOmegaGArgv(quoteOmegaGArgv(["a\u0085b"]))).toEqual(["a\u0085b"]);
+    expect(parseOmegaGCombo("Ctrl\u0085+b")).not.toBeNull();
+    expect(parseOmegaGCombo("Ctrl\uFEFF+b")).toBeNull();
+    expect(validateOmegaGAction("seq:a\u0085b").ok).toBe(true);
+    expect(validateOmegaGAction("new-window\u0085-c\u0085/tmp").kind).toBe("tmux-action");
+    expect(validateOmegaGAction("a\uFEFFb").ok).toBe(false);
   });
 
   test("quoteOmegaGArgv round-trips and omegaGTmuxAction prefixes tmux:", () => {
@@ -971,11 +1066,24 @@ describe("actions", () => {
     const complex = omegaGTmuxAction(cases[3]!);
     expect(complex.startsWith("tmux:")).toBe(true);
     expect(tokenizeOmegaGArgv(complex.slice("tmux:".length))).toEqual(cases[3]!);
+    expect(omegaGTmuxAction([])).toBe("tmux:");
+    expect(validateOmegaGAction(omegaGTmuxAction([])).ok).toBe(false);
   });
 
   test("validateOmegaGAction accepts valid mappings", () => {
     const valid = [
       ["", "empty"],
+      ["previous-window", "tmux-action"],
+      ["next-window", "tmux-action"],
+      ["new-window", "tmux-action"],
+      ["new-window -c ~", "tmux-action"],
+      ["new-window -c /tmp", "tmux-action"],
+      ["kill-window", "tmux-action"],
+      ["copy-mode", "tmux-action"],
+      ["resize-pane -Z", "tmux-action"],
+      ["split-window -h", "tmux-action"],
+      ["split-window -v -c", "tmux-action"],
+      ["detach-client", "tmux-action"],
       ["tmux:select-pane -t main:0 -U", "tmux"],
       ["tmux:new-window -c '~/code dir'", "tmux"],
       ["tmux:if-shell -F -t main:0 '#{pane_in_mode}' 'send-keys -X -t main:0 scroll-up' 'copy-mode -t main:0'", "tmux"],
@@ -988,6 +1096,10 @@ describe("actions", () => {
       ["profile:prev", "profile"],
       ["profile:1", "profile"],
       ["profile:5", "profile"],
+      ["profile:+5", "profile"],
+      ["rumble:+1,+2,+3", "rumble"],
+      ["workspace:next:+1-+5", "workspace"],
+      ["workspace:prev:+2147483647-+2147483647", "workspace"],
       ["mouse:left", "mouse"],
       ["mouse:middle", "mouse"],
       ["mic:toggle", "mic"],
@@ -1038,6 +1150,13 @@ describe("actions", () => {
       "tmux:",
       "tmux:   ",
       "tmux:send-keys 'unterminated",
+      "new-windowx",
+      "split-window -h extra",
+      "resize-pane",
+      "profile:+6",
+      "rumble:+256,0,0",
+      "workspace:prev:+2147483648-+2147483648",
+      "workspace:prev:+1-+5-+9",
       "hypr:",
       "exec:",
       "exec:'unterminated",
@@ -1063,7 +1182,12 @@ describe("actions", () => {
       "workspace:prev:1",
       "hold:mouse:up",
       "hold:nosuchkey",
-      "repeat:nosuchkey",
+      "hold:constructor",
+      "repeat:__proto__",
+      "macro:+constructor",
+      "seq:constructor a",
+      "C-constructor",
+      "vk_constructor",
       "seq:ctrl+a",
       "seq:",
       "macro:",

@@ -12,9 +12,12 @@
  *      shifted symbols); otherwise `key_from_name`
  *
  * Deliberate simplifications (documented, not hidden):
- *   - Key values are represented by stable string ids (only acceptance and the
- *     parsed key count are observable); the complete `key_from_name` alias
- *     table and the Win32 `VK_*` / `vk:0xNN` table are ported.
+ *   - Key values are represented by stable string ids: modifiers are their
+ *     names (`Ctrl`, `Alt`, ...), named keys their canonical variant
+ *     (`Enter`, `Kp1`, `F1`, ...), characters `Char:<c>`. VK names and raw
+ *     `vk:NN`/`vk:0xNN` codes normalize to the same canonical key id as their
+ *     textual alias, exactly as Rust's `WIN_VK_TABLE` maps every entry to a
+ *     `Key` variant.
  *   - `opts.version` is informational: omegag's `parse_combo` grammar is
  *     identical across tmux 3.4/3.7; the fixture token sets differ instead.
  *   - Tokens are deduplicated preserving first-seen order so the three report
@@ -27,91 +30,95 @@
 import type { KeyCompatReport } from "../contracts.ts";
 
 /**
- * Rust `char::is_whitespace` (Unicode White_Space). Differs from JS `\s`:
- * includes U+0085 (NEL) and excludes U+FEFF (BOM).
+ * Rust `char::is_whitespace` uses Unicode White_Space: it includes U+0085
+ * (NEL) and excludes U+FEFF (ZWNBSP), unlike JavaScript `\s` / `trim()`.
+ * Keeping these helpers identical to Rust is observable for `parse_combo`
+ * (`+`-part trimming), `parse_argv`, `parse_macro`, `parse_sequence` and the
+ * built-in tmux action first-token lookup.
  */
+const OMEGAG_WHITESPACE_CHAR = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+const OMEGAG_WHITESPACE_RUN = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+
 export function isOmegaGWhitespace(c: string): boolean {
-  const cp = c.codePointAt(0)!;
-  return (
-    cp === 0x20 ||
-    (cp >= 0x09 && cp <= 0x0d) ||
-    cp === 0x85 ||
-    cp === 0xa0 ||
-    cp === 0x1680 ||
-    (cp >= 0x2000 && cp <= 0x200a) ||
-    cp === 0x2028 ||
-    cp === 0x2029 ||
-    cp === 0x202f ||
-    cp === 0x205f ||
-    cp === 0x3000
-  );
+  return OMEGAG_WHITESPACE_CHAR.test(c);
 }
 
-/** Trim matching Rust `str::trim` (`char::is_whitespace`). */
-export function trimOmegaGWhitespace(value: string): string {
-  const chars = Array.from(value);
+export function trimOmegaGWhitespace(s: string): string {
   let start = 0;
-  let end = chars.length;
-  while (start < end && isOmegaGWhitespace(chars[start]!)) start++;
-  while (end > start && isOmegaGWhitespace(chars[end - 1]!)) end--;
-  return chars.slice(start, end).join("");
+  let end = s.length;
+  while (start < end && isOmegaGWhitespace(s[start]!)) start++;
+  while (end > start && isOmegaGWhitespace(s[end - 1]!)) end--;
+  return s.slice(start, end);
 }
 
-/** Split matching Rust `str::split_whitespace` (`char::is_whitespace`). */
-export function splitOmegaGWhitespace(value: string): string[] {
-  const out: string[] = [];
-  let word = "";
-  for (const c of Array.from(value)) {
-    if (isOmegaGWhitespace(c)) {
-      if (word !== "") {
-        out.push(word);
-        word = "";
-      }
-    } else {
-      word += c;
-    }
-  }
-  if (word !== "") out.push(word);
-  return out;
+export function splitOmegaGWhitespace(s: string): string[] {
+  return s.split(OMEGAG_WHITESPACE_RUN).filter((part) => part !== "");
 }
 
-/** Win32 virtual-key table from omegag `keys.rs` (code, name without `VK_`). */
-const WIN_VK_ENTRIES: ReadonlyArray<readonly [number, string]> = [
-  [0x08, "BACK"], [0x09, "TAB"], [0x0c, "CLEAR"], [0x0d, "RETURN"], [0x10, "SHIFT"],
-  [0x11, "CONTROL"], [0x12, "MENU"], [0x13, "PAUSE"], [0x14, "CAPITAL"], [0x1b, "ESCAPE"],
-  [0x20, "SPACE"], [0x21, "PRIOR"], [0x22, "NEXT"], [0x23, "END"], [0x24, "HOME"],
-  [0x25, "LEFT"], [0x26, "UP"], [0x27, "RIGHT"], [0x28, "DOWN"], [0x2c, "SNAPSHOT"],
-  [0x2d, "INSERT"], [0x2e, "DELETE"], [0x30, "0"], [0x31, "1"], [0x32, "2"],
-  [0x33, "3"], [0x34, "4"], [0x35, "5"], [0x36, "6"], [0x37, "7"], [0x38, "8"],
-  [0x39, "9"], [0x41, "A"], [0x42, "B"], [0x43, "C"], [0x44, "D"], [0x45, "E"],
-  [0x46, "F"], [0x47, "G"], [0x48, "H"], [0x49, "I"], [0x4a, "J"], [0x4b, "K"],
-  [0x4c, "L"], [0x4d, "M"], [0x4e, "N"], [0x4f, "O"], [0x50, "P"], [0x51, "Q"],
-  [0x52, "R"], [0x53, "S"], [0x54, "T"], [0x55, "U"], [0x56, "V"], [0x57, "W"],
-  [0x58, "X"], [0x59, "Y"], [0x5a, "Z"], [0x5b, "LWIN"], [0x5c, "RWIN"], [0x5d, "APPS"],
-  [0x5f, "SLEEP"], [0x60, "NUMPAD0"], [0x61, "NUMPAD1"], [0x62, "NUMPAD2"],
-  [0x63, "NUMPAD3"], [0x64, "NUMPAD4"], [0x65, "NUMPAD5"], [0x66, "NUMPAD6"],
-  [0x67, "NUMPAD7"], [0x68, "NUMPAD8"], [0x69, "NUMPAD9"], [0x6a, "MULTIPLY"],
-  [0x6b, "ADD"], [0x6d, "SUBTRACT"], [0x6e, "DECIMAL"], [0x6f, "DIVIDE"],
-  [0x70, "F1"], [0x71, "F2"], [0x72, "F3"], [0x73, "F4"], [0x74, "F5"], [0x75, "F6"],
-  [0x76, "F7"], [0x77, "F8"], [0x78, "F9"], [0x79, "F10"], [0x7a, "F11"],
-  [0x7b, "F12"], [0x7c, "F13"], [0x7d, "F14"], [0x7e, "F15"], [0x7f, "F16"],
-  [0x80, "F17"], [0x81, "F18"], [0x82, "F19"], [0x83, "F20"], [0x84, "F21"],
-  [0x85, "F22"], [0x86, "F23"], [0x87, "F24"], [0x90, "NUMLOCK"], [0x91, "SCROLL"],
-  [0xa0, "LSHIFT"], [0xa1, "LCONTROL"], [0xa2, "RSHIFT"], [0xa3, "RCONTROL"],
-  [0xa4, "LMENU"], [0xa5, "RMENU"], [0xa6, "BROWSER_BACK"], [0xa7, "BROWSER_FORWARD"],
-  [0xa8, "BROWSER_REFRESH"], [0xaa, "BROWSER_SEARCH"], [0xac, "BROWSER_HOME"],
-  [0xad, "VOLUME_MUTE"], [0xae, "VOLUME_DOWN"], [0xaf, "VOLUME_UP"],
-  [0xb0, "MEDIA_NEXT_TRACK"], [0xb1, "MEDIA_PREV_TRACK"], [0xb2, "MEDIA_STOP"],
-  [0xb3, "MEDIA_PLAY_PAUSE"], [0xb4, "LAUNCH_MAIL"], [0xb6, "LAUNCH_APP1"],
-  [0xb7, "LAUNCH_APP2"], [0xba, "OEM_1"], [0xbb, "OEM_PLUS"], [0xbc, "OEM_COMMA"],
-  [0xbd, "OEM_MINUS"], [0xbe, "OEM_PERIOD"], [0xbf, "OEM_2"], [0xc0, "OEM_3"],
-  [0xc1, "ABNT_C1"], [0xdb, "OEM_4"], [0xdc, "OEM_5"], [0xdd, "OEM_6"],
-  [0xde, "OEM_7"], [0xe2, "OEM_102"],
+/** Own-property lookup so names like `constructor`/`__proto__` never resolve to Object.prototype. */
+function ownLookup(table: Record<string, string>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+/** Win32 virtual-key table from omegag `keys.rs` (`WIN_VK_TABLE`: code, name without `VK_`, canonical key id). */
+const WIN_VK_ENTRIES: ReadonlyArray<readonly [number, string, string]> = [
+  [0x08, "BACK", "Backspace"], [0x09, "TAB", "Tab"], [0x0c, "CLEAR", "Clear"],
+  [0x0d, "RETURN", "Enter"], [0x10, "SHIFT", "Shift"], [0x11, "CONTROL", "Ctrl"],
+  [0x12, "MENU", "Alt"], [0x13, "PAUSE", "Pause"], [0x14, "CAPITAL", "CapsLock"],
+  [0x1b, "ESCAPE", "Escape"], [0x20, "SPACE", "Space"], [0x21, "PRIOR", "PageUp"],
+  [0x22, "NEXT", "PageDown"], [0x23, "END", "End"], [0x24, "HOME", "Home"],
+  [0x25, "LEFT", "Left"], [0x26, "UP", "Up"], [0x27, "RIGHT", "Right"],
+  [0x28, "DOWN", "Down"], [0x2c, "SNAPSHOT", "PrintScreen"], [0x2d, "INSERT", "Insert"],
+  [0x2e, "DELETE", "Delete"], [0x30, "0", "Char:0"], [0x31, "1", "Char:1"],
+  [0x32, "2", "Char:2"], [0x33, "3", "Char:3"], [0x34, "4", "Char:4"],
+  [0x35, "5", "Char:5"], [0x36, "6", "Char:6"], [0x37, "7", "Char:7"],
+  [0x38, "8", "Char:8"], [0x39, "9", "Char:9"], [0x41, "A", "Char:a"],
+  [0x42, "B", "Char:b"], [0x43, "C", "Char:c"], [0x44, "D", "Char:d"],
+  [0x45, "E", "Char:e"], [0x46, "F", "Char:f"], [0x47, "G", "Char:g"],
+  [0x48, "H", "Char:h"], [0x49, "I", "Char:i"], [0x4a, "J", "Char:j"],
+  [0x4b, "K", "Char:k"], [0x4c, "L", "Char:l"], [0x4d, "M", "Char:m"],
+  [0x4e, "N", "Char:n"], [0x4f, "O", "Char:o"], [0x50, "P", "Char:p"],
+  [0x51, "Q", "Char:q"], [0x52, "R", "Char:r"], [0x53, "S", "Char:s"],
+  [0x54, "T", "Char:t"], [0x55, "U", "Char:u"], [0x56, "V", "Char:v"],
+  [0x57, "W", "Char:w"], [0x58, "X", "Char:x"], [0x59, "Y", "Char:y"],
+  [0x5a, "Z", "Char:z"], [0x5b, "LWIN", "Super"], [0x5c, "RWIN", "RightSuper"],
+  [0x5d, "APPS", "Compose"], [0x5f, "SLEEP", "Sleep"], [0x60, "NUMPAD0", "Kp0"],
+  [0x61, "NUMPAD1", "Kp1"], [0x62, "NUMPAD2", "Kp2"], [0x63, "NUMPAD3", "Kp3"],
+  [0x64, "NUMPAD4", "Kp4"], [0x65, "NUMPAD5", "Kp5"], [0x66, "NUMPAD6", "Kp6"],
+  [0x67, "NUMPAD7", "Kp7"], [0x68, "NUMPAD8", "Kp8"], [0x69, "NUMPAD9", "Kp9"],
+  [0x6a, "MULTIPLY", "KpMultiply"], [0x6b, "ADD", "KpAdd"],
+  [0x6d, "SUBTRACT", "KpSubtract"], [0x6e, "DECIMAL", "KpDecimal"],
+  [0x6f, "DIVIDE", "KpDivide"], [0x70, "F1", "F1"], [0x71, "F2", "F2"],
+  [0x72, "F3", "F3"], [0x73, "F4", "F4"], [0x74, "F5", "F5"], [0x75, "F6", "F6"],
+  [0x76, "F7", "F7"], [0x77, "F8", "F8"], [0x78, "F9", "F9"], [0x79, "F10", "F10"],
+  [0x7a, "F11", "F11"], [0x7b, "F12", "F12"], [0x7c, "F13", "F13"],
+  [0x7d, "F14", "F14"], [0x7e, "F15", "F15"], [0x7f, "F16", "F16"],
+  [0x80, "F17", "F17"], [0x81, "F18", "F18"], [0x82, "F19", "F19"],
+  [0x83, "F20", "F20"], [0x84, "F21", "F21"], [0x85, "F22", "F22"],
+  [0x86, "F23", "F23"], [0x87, "F24", "F24"], [0x90, "NUMLOCK", "NumLock"],
+  [0x91, "SCROLL", "ScrollLock"], [0xa0, "LSHIFT", "Shift"], [0xa1, "LCONTROL", "Ctrl"],
+  [0xa2, "RSHIFT", "RightShift"], [0xa3, "RCONTROL", "RightCtrl"],
+  [0xa4, "LMENU", "Alt"], [0xa5, "RMENU", "RightAlt"],
+  [0xa6, "BROWSER_BACK", "BrowserBack"], [0xa7, "BROWSER_FORWARD", "BrowserForward"],
+  [0xa8, "BROWSER_REFRESH", "BrowserRefresh"], [0xaa, "BROWSER_SEARCH", "BrowserSearch"],
+  [0xac, "BROWSER_HOME", "BrowserHome"], [0xad, "VOLUME_MUTE", "VolumeMute"],
+  [0xae, "VOLUME_DOWN", "VolumeDown"], [0xaf, "VOLUME_UP", "VolumeUp"],
+  [0xb0, "MEDIA_NEXT_TRACK", "MediaNext"], [0xb1, "MEDIA_PREV_TRACK", "MediaPrev"],
+  [0xb2, "MEDIA_STOP", "MediaStop"], [0xb3, "MEDIA_PLAY_PAUSE", "MediaPlayPause"],
+  [0xb4, "LAUNCH_MAIL", "LaunchMail"], [0xb6, "LAUNCH_APP1", "LaunchApp1"],
+  [0xb7, "LAUNCH_APP2", "LaunchApp2"], [0xba, "OEM_1", "Char:;"],
+  [0xbb, "OEM_PLUS", "Char:="], [0xbc, "OEM_COMMA", "Char:,"],
+  [0xbd, "OEM_MINUS", "Char:-"], [0xbe, "OEM_PERIOD", "Char:."],
+  [0xbf, "OEM_2", "Char:/"], [0xc0, "OEM_3", "Char:`"], [0xc1, "ABNT_C1", "Ro"],
+  [0xdb, "OEM_4", "Char:["], [0xdc, "OEM_5", "Char:\\"], [0xdd, "OEM_6", "Char:]"],
+  [0xde, "OEM_7", "Char:'"], [0xe2, "OEM_102", "Iso102nd"],
 ];
 
-const WIN_VK_BY_CODE: Record<number, string> = Object.fromEntries(WIN_VK_ENTRIES);
+const WIN_VK_BY_CODE: Record<number, string> = Object.fromEntries(
+  WIN_VK_ENTRIES.map(([code, , key]) => [code, key]),
+);
 const WIN_VK_BY_NAME: Record<string, string> = Object.fromEntries(
-  WIN_VK_ENTRIES.map(([, name]) => [name.toLowerCase(), name]),
+  WIN_VK_ENTRIES.map(([, name, key]) => [name.toLowerCase(), key]),
 );
 
 const NAMED_KEYS: Record<string, string> = {
@@ -178,18 +185,16 @@ function keyFromRawVk(s: string): string | null {
   if (!valid || digits.length === 0) return null;
   const code = Number.parseInt(digits, radix);
   if (!Number.isFinite(code) || code > 0xffff) return null;
-  const name = WIN_VK_BY_CODE[code];
-  return name === undefined ? null : `VK:${name}`;
+  return Object.hasOwn(WIN_VK_BY_CODE, code) ? WIN_VK_BY_CODE[code] : null;
 }
 
 function keyFromName(name: string): string | null {
   const lower = asciiLower(name);
   if (lower.startsWith("vk:")) return keyFromRawVk(lower.slice(3));
   if (lower.startsWith("vk_")) {
-    const found = WIN_VK_BY_NAME[lower.slice(3)];
-    return found === undefined ? null : `VK:${found}`;
+    return ownLookup(WIN_VK_BY_NAME, lower.slice(3)) ?? null;
   }
-  const named = NAMED_KEYS[lower];
+  const named = ownLookup(NAMED_KEYS, lower);
   if (named !== undefined) return named;
   const fkey = /^f(\d+)$/.exec(lower);
   if (fkey !== null) {
@@ -208,7 +213,7 @@ function keyFromName(name: string): string | null {
 function symbolToKeys(c: string): string[] | null {
   if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) return [`Char:${c}`];
   if (c >= "A" && c <= "Z") return ["Shift", `Char:${asciiLower(c)}`];
-  const shifted = SHIFTED_SYMBOLS[c];
+  const shifted = ownLookup(SHIFTED_SYMBOLS, c);
   if (shifted !== undefined) return ["Shift", `Char:${shifted}`];
   if (UNSHIFTED_SINGLE_CHARS.includes(c)) return [`Char:${c}`];
   if (c === " ") return ["Space"];
@@ -280,6 +285,13 @@ export function parseOmegaGCombo(s: string): string[] | null {
   return key === null ? null : [key];
 }
 
+// tmux mouse bases: MouseDown/Up/Drag/DragEnd + WheelUp/Down +
+// SecondClick/DoubleClick/TripleClick over buttons 1,2,3,6..11, followed by a
+// position suffix (union of 3.4/3.7/3.8: Border, Empty, Control0..9, Scrollbar*):
+// rosebutton key-names.ts:105-145.
+const OMEGAG_MOUSE_TOKEN =
+  /^(?:Mouse(?:DragEnd|Down|Up|Drag)|SecondClick|DoubleClick|TripleClick)(?:[1236789]|1[01])(?:Pane|StatusLeft|StatusRight|StatusDefault|Status|Border|ScrollbarUp|ScrollbarSlider|ScrollbarDown|Empty|Control[0-9])$|^Wheel(?:Up|Down)(?:Pane|StatusLeft|StatusRight|StatusDefault|Status|Border|ScrollbarUp|ScrollbarSlider|ScrollbarDown|Empty|Control[0-9])$/;
+
 /** True when a key token belongs to tmux's mouse/wheel/click family. */
 export function isOmegaGMouseToken(token: string): boolean {
   let base = token;
@@ -289,7 +301,7 @@ export function isOmegaGMouseToken(token: string): boolean {
     else if (base.startsWith("S-")) base = base.slice(2);
     else break;
   }
-  return /^(?:Mouse|Wheel|DoubleClick|TripleClick)/.test(base);
+  return OMEGAG_MOUSE_TOKEN.test(base);
 }
 
 /**
