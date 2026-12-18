@@ -51,6 +51,9 @@ function check(name: string, ok: boolean, detail: string): void {
 }
 
 const OUT = resolve(REPO_ROOT, "out");
+// Keep the temp root short enough for tmux's ~107-byte Unix socket limit even
+// when the repo lives under a deep worktree path; callers can override it.
+const TEMP_ROOT = resolve(process.env.BETTERMUX_VERIFY_TMPDIR ?? join(OUT, "v"));
 const TMUX_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
 
@@ -154,7 +157,7 @@ async function fixtureChecks(version: FixtureTmuxVersion): Promise<void> {
   }
   check(
     `fixture-${version}-bindings`,
-    has("unbind-key -a -T bettermux") && /bind-key -T prefix \S+ switch-client -T bettermux/.test(config.conf),
+    has("unbind-key -a -q -T bettermux") && /bind-key -T prefix \S+ switch-client -T bettermux/.test(config.conf),
     `entry key ${/bind-key -T prefix (\S+) switch-client/.exec(config.conf)?.[1] ?? "?"}`,
   );
 }
@@ -164,7 +167,8 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     check(`live-${version}-probe`, true, `skipped: ${bin} not present`);
     return;
   }
-  const tempDir = join(OUT, "verify-tmp", `probe-${version}`);
+  const tag = version.replace(".", "");
+  const tempDir = join(TEMP_ROOT, `p${tag}`);
   const { raw, cleaned } = await probeTmux(bin, { tempDir });
   const dictionary = await parseDictionary(raw);
   const caps = deriveCapabilities(raw, dictionary);
@@ -191,10 +195,24 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
   });
-  const tmpdir = join(OUT, "verify-tmp", `apply-${version}`);
+  const liveKnown = new Set(
+    [...caps.options.session, ...caps.options.window, ...caps.options.server].map((name) =>
+      name.replace(/\[\d+\]$/, ""),
+    ),
+  );
+  const liveSetLines = [...config.conf.matchAll(/^set -g ([A-Za-z0-9_-]+)/gm)].map((m) => m[1]!);
+  const liveUnknown = liveSetLines.filter((name) => !liveKnown.has(name));
+  check(
+    `live-${version}-config-options-valid`,
+    liveUnknown.length === 0 && liveSetLines.length === new Set(liveSetLines).size,
+    liveUnknown.length === 0
+      ? `${liveSetLines.length} live set -g option names valid and unique`
+      : `unknown=${liveUnknown.join(",")}`,
+  );
+  const tmpdir = join(TEMP_ROOT, `a${tag}`);
   rmSync(tmpdir, { recursive: true, force: true });
   mkdirSync(tmpdir, { recursive: true });
-  const socket = `bmverify-${version.replace(".", "")}-${process.pid}`;
+  const socket = `bmverify-${tag}-${process.pid}`;
   const install = await applyConfigToServer({ bin, socket, tmpdir, conf: config.conf });
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   check(

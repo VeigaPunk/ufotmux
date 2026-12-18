@@ -96,8 +96,8 @@ async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise
     return { caps: deriveCapabilities(raw, dictionary) };
   }
   if (tmuxBin !== undefined) {
-    const tempDir = flags["temp-dir"] ?? "out/probe-tmp";
-    const result = await probeTmux(tmuxBin, { tempDir });
+    const tempDir = flags["temp-dir"];
+    const result = await probeTmux(tmuxBin, tempDir === undefined ? {} : { tempDir });
     const dictionary = await parseDictionary(result.raw);
     const caps = deriveCapabilities(result.raw, dictionary);
     caps.tmux.bin = tmuxBin;
@@ -158,6 +158,12 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     ["fixture", "tmux-bin", "temp-dir", "color", "image", "x", "y", "out", "tmpdir", "socket", "entry-key", "table-name"],
     ["json", "apply"],
   );
+  // The default cwd-relative `out/probe-tmp` can push the temporary TMUX_TMPDIR
+  // past tmux's ~107-byte Unix socket limit in deep worktrees. When applying to
+  // an explicit --tmpdir, reuse it as the probe root unless --temp-dir is given.
+  if (parsed.flags["temp-dir"] === undefined && parsed.flags.tmpdir !== undefined) {
+    parsed.flags["temp-dir"] = parsed.flags.tmpdir;
+  }
   const { caps, cleaned } = await loadCapabilitiesFromFlags(parsed.flags);
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
@@ -342,7 +348,7 @@ const USAGE = `Usage: bettermux <command> [options]
 Commands:
   probe    --fixture <3.4|3.7|3.8> | --tmux-bin <path> [--temp-dir DIR] [--json]
   theme    <colour> | --image PNG [--emit --fixture 3.7] [--json]
-  bootstrap --fixture <ver> | --tmux-bin <path> [--color C | --image PNG]
+  bootstrap --fixture <ver> | --tmux-bin <path> [--temp-dir DIR] [--color C | --image PNG]
             [--out FILE] [--apply --tmpdir DIR --socket NAME] [--entry-key K] [--table-name T] [--json]
   spatial  --fixture <hex-file> [--session S] [--window W] [--window-ms N] [--copy-mode] [--json]
   omegag   <colour> | --image PNG [--prefix C-Space] [--out FILE] [--json]
