@@ -329,7 +329,7 @@ def slide_bootstrap(data) -> Image.Image:
     ]
     terminal_lines(draw, lines378, 988, 310, 836, size=20, line_h=33)
 
-    draw.text((72, 928), "Theme: #1e90ff → base hex #1e90ff · tmux colour33 · fg=#1e90ff · fgOnBg contrast 7.13:1. Hex colours are quoted (unquoted # starts a tmux comment).", font=font(FONT_SANS_MED, 24), fill=MUTED)
+    draw.text((72, 928), "Theme: #1e90ff → base hex #1e90ff · tmux colour33 · fg=#1e90ff · fgOnBg contrast 7.12:1 (truncated). Hex colours are quoted (unquoted # starts a tmux comment).", font=font(FONT_SANS_MED, 24), fill=MUTED)
     return img
 
 

@@ -71,7 +71,7 @@ export const PINNED_CLI_ARTIFACTS: Record<string, { bytes: number; sha256: strin
   "probe-3.8.json": { bytes: 80534, sha256: "219096f8e48a7b734efe8829d58bcc6501aaf2f2fbaacce211bd60d1e4686543" },
   "spatial-nose-up.json": { bytes: 1083, sha256: "a461609e0e8fd95d2c8d5844342a64891b9879e87fb0e7fe74d237a06540f79a" },
   "spatial-touch-two.json": { bytes: 1466, sha256: "eebac3ac827e6a4f067cd18d76b3ea23a3a202dc22794b4c86ecbf697fea56bd" },
-  "theme-3.7.json": { bytes: 1855, sha256: "0e0fabb7075d798993e94d9f6d24f1288a5d224c8071c5fbbc5b85857ff40b37" },
+  "theme-3.7.json": { bytes: 1855, sha256: "1f2dce2474d11aa8a7730a551607699742370c85c47f501912bc46f2bcf3192f" },
   "verify-autoresearch.json": { bytes: 3199, sha256: "dfcb4043ce9fb0a891978662e2a25f49dd11690e7e1a858890513e8b274b17a6" },
   "verify-image-red.json": { bytes: 5281, sha256: "b8fc0ad301b138d4c03a9c221a5f35112698a4de99dc404d254833ade1916594" },
 };

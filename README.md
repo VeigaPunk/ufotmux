@@ -83,8 +83,8 @@ bun bin/bettermux.ts verify-autoresearch --summary <run>/autoresearch-out/summar
 Run the full verification harness and test suite:
 
 ```sh
-bun test                        # 201 pass / 2 skip / 0 fail (3343 expects, 9 files)
-bun scripts/verify-all.ts       # 42/42 checks, writes out/verify-all.json
+bun test                        # 415 pass / 3 skip / 0 fail (25862 expects, 21 files)
+bun scripts/verify-all.ts       # 72/72 checks, writes out/verify-all.json
 ```
 
 ## Integration with rosebutton, rosebuttonxxt and omegag
@@ -141,7 +141,7 @@ bun scripts/verify-all.ts       # 42/42 checks, writes out/verify-all.json
   `insufficient_balance`; image verification runs against surviving real artifacts
   (`rosebuttonapk/out/round2-image-verify/red-square.png`, `rosebutton-agent/eval/fixtures/apple.png`)
   plus synthetic fixtures.
-- **No DualSense hardware** is attached; spatial validation uses bundled fixtures and geometry parity.
+- **DualSense hardware** (`054c:0ce6`) is attached on USB; spatial validation uses bundled fixtures and geometry parity (no live capture run).
 - **Uploads are dry-run only** (0 live). The ytchan package is local-first and does not publish.
 - **UFO wall config**: the self-contained sighting snapshot under
   `/fast/scratch/ufotmux/showcase/ufo` raises `windowPaneCeiling` and `maxConcurrentL1` from 16 to 18

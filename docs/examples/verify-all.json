@@ -1,7 +1,7 @@
 {
   "schema": "bettermux-verify-all-v1",
   "ok": true,
-  "total": 42,
+  "total": 72,
   "failed": 0,
   "checks": [
     {
@@ -22,12 +22,17 @@
     {
       "name": "fixture-3.4-theme",
       "ok": true,
-      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.12:1"
     },
     {
       "name": "fixture-3.4-config-options-valid",
       "ok": true,
-      "detail": "6 set -g option names valid and unique"
+      "detail": "6 set -g option names valid, unique and exact"
+    },
+    {
+      "name": "fixture-3.4-option-dedupe",
+      "ok": true,
+      "detail": "extraOptionLines=[]"
     },
     {
       "name": "fixture-3.4-config-gated",
@@ -37,7 +42,7 @@
     {
       "name": "fixture-3.4-bindings",
       "ok": true,
-      "detail": "entry key b"
+      "detail": "entry key b free of 85 prefix keys, conflicts=0"
     },
     {
       "name": "fixture-3.7-dictionary",
@@ -57,12 +62,17 @@
     {
       "name": "fixture-3.7-theme",
       "ok": true,
-      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.12:1"
     },
     {
       "name": "fixture-3.7-config-options-valid",
       "ok": true,
-      "detail": "9 set -g option names valid and unique"
+      "detail": "9 set -g option names valid, unique and exact"
+    },
+    {
+      "name": "fixture-3.7-option-dedupe",
+      "ok": true,
+      "detail": "extraOptionLines=[\"set -g prompt-command-cursor-style block\"]"
     },
     {
       "name": "fixture-3.7-config-gated",
@@ -72,7 +82,7 @@
     {
       "name": "fixture-3.7-bindings",
       "ok": true,
-      "detail": "entry key b"
+      "detail": "entry key b free of 88 prefix keys, conflicts=0"
     },
     {
       "name": "fixture-3.8-dictionary",
@@ -87,12 +97,17 @@
     {
       "name": "fixture-3.8-theme",
       "ok": true,
-      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.13:1"
+      "detail": "base=#1e90ff tmux=colour33 rgb=fg=#1e90ff contrast=7.12:1"
     },
     {
       "name": "fixture-3.8-config-options-valid",
       "ok": true,
-      "detail": "10 set -g option names valid and unique"
+      "detail": "10 set -g option names valid, unique and exact"
+    },
+    {
+      "name": "fixture-3.8-option-dedupe",
+      "ok": true,
+      "detail": "extraOptionLines=[\"set -g prompt-command-cursor-style block\"]"
     },
     {
       "name": "fixture-3.8-config-gated",
@@ -102,7 +117,12 @@
     {
       "name": "fixture-3.8-bindings",
       "ok": true,
-      "detail": "entry key b"
+      "detail": "entry key b free of 93 prefix keys, conflicts=0"
+    },
+    {
+      "name": "live-3.4-fixtures-match",
+      "ok": true,
+      "detail": "live raw probe matches committed fixture (env-sensitive defaults normalized)"
     },
     {
       "name": "live-3.4-cleaned",
@@ -115,14 +135,34 @@
       "detail": "decrqss=\"\" decrqm=\"\""
     },
     {
+      "name": "live-3.4-facets",
+      "ok": true,
+      "detail": "prompt_cursor_options=false prompt_command_cursor_colour=false move_table=false"
+    },
+    {
       "name": "live-3.4-dictionary",
       "ok": true,
-      "detail": "260 bindings, errors=0, issues=0"
+      "detail": "260 bindings / 4 tables / 90 commands, errors=0, issues=0"
+    },
+    {
+      "name": "live-3.4-config-options-valid",
+      "ok": true,
+      "detail": "6 set -g option names valid and unique"
+    },
+    {
+      "name": "live-3.4-config-options-live-valid",
+      "ok": true,
+      "detail": "6 live set -g option names valid and unique"
     },
     {
       "name": "live-3.4-apply",
       "ok": true,
       "detail": "ok=true applied=11 errors=none"
+    },
+    {
+      "name": "live-3.7-fixtures-match",
+      "ok": true,
+      "detail": "live raw probe matches committed fixture (env-sensitive defaults normalized)"
     },
     {
       "name": "live-3.7-cleaned",
@@ -135,14 +175,74 @@
       "detail": "decrqss=\"1b5031247220713020711b5c\" decrqm=\"1b5b3f31323b322479\""
     },
     {
+      "name": "live-3.7-facets",
+      "ok": true,
+      "detail": "prompt_cursor_options=true prompt_command_cursor_colour=false move_table=false"
+    },
+    {
       "name": "live-3.7-dictionary",
       "ok": true,
-      "detail": "275 bindings, errors=0, issues=0"
+      "detail": "275 bindings / 4 tables / 91 commands, errors=0, issues=0"
+    },
+    {
+      "name": "live-3.7-config-options-valid",
+      "ok": true,
+      "detail": "9 set -g option names valid and unique"
+    },
+    {
+      "name": "live-3.7-config-options-live-valid",
+      "ok": true,
+      "detail": "9 live set -g option names valid and unique"
     },
     {
       "name": "live-3.7-apply",
       "ok": true,
       "detail": "ok=true applied=11 errors=none"
+    },
+    {
+      "name": "live-3.8-fixtures-match",
+      "ok": true,
+      "detail": "live raw probe matches committed fixture (env-sensitive defaults normalized)"
+    },
+    {
+      "name": "live-3.8-cleaned",
+      "ok": true,
+      "detail": "probe cleaned its isolated server, socket and temp dir"
+    },
+    {
+      "name": "live-3.8-cursor",
+      "ok": true,
+      "detail": "decrqss=\"1b5031247220713020711b5c\" decrqm=\"1b5b3f31323b322479\""
+    },
+    {
+      "name": "live-3.8-facets",
+      "ok": true,
+      "detail": "prompt_cursor_options=true prompt_command_cursor_colour=true move_table=true"
+    },
+    {
+      "name": "live-3.8-dictionary",
+      "ok": true,
+      "detail": "308 bindings / 5 tables / 92 commands, errors=0, issues=0"
+    },
+    {
+      "name": "live-3.8-config-options-valid",
+      "ok": true,
+      "detail": "10 set -g option names valid and unique"
+    },
+    {
+      "name": "live-3.8-config-options-live-valid",
+      "ok": true,
+      "detail": "10 live set -g option names valid and unique"
+    },
+    {
+      "name": "live-3.8-apply",
+      "ok": true,
+      "detail": "ok=true applied=11 errors=none"
+    },
+    {
+      "name": "bridge-live-dictionary",
+      "ok": true,
+      "detail": "version=tmux 3.7 prefix=prefix C-b listKeysLines=287 bettermux=11 errors=0 usedProbe=false cleaned=true"
     },
     {
       "name": "spatial-rest",
@@ -175,9 +275,19 @@
       "detail": "first=1 second=0"
     },
     {
+      "name": "spatial-omegag-actions",
+      "ok": true,
+      "detail": "33 spatial actions serialize to valid omegag tmux: actions"
+    },
+    {
       "name": "omegag-buttons",
       "ok": true,
       "detail": "42/42 button keys emitted, no warnings"
+    },
+    {
+      "name": "omegag-toml-parse",
+      "ok": true,
+      "detail": "tables/keys parsed by Bun.TOML; prefix=Ctrl+Space rgb=30,144,255"
     },
     {
       "name": "omegag-tables",
@@ -185,9 +295,39 @@
       "detail": "prefix + lightbar rgb 30,144,255"
     },
     {
+      "name": "spatial-omegag-button-parity",
+      "ok": true,
+      "detail": "24 overlapping buttons exact-match omegag defaults"
+    },
+    {
       "name": "omegag-targets",
       "ok": true,
       "detail": "tmux actions carry explicit session/window targets"
+    },
+    {
+      "name": "omegag-schema",
+      "ok": true,
+      "detail": "config.rs schema ok; top-level scalars before tables=true; 42 buttons; tables=profiles,long_press_ms,buttons,tmux,lightbar,stick_mouse,scroll,touchpad,gyro"
+    },
+    {
+      "name": "omegag-actions-valid",
+      "ok": true,
+      "detail": "18 non-empty button actions valid"
+    },
+    {
+      "name": "omegag-motion-tables",
+      "ok": true,
+      "detail": "touchpad={\"enabled\":false,\"sensitivity\":1,\"acceleration\":true} gyro={\"enabled\":false,\"sensitivity\":12,\"dead_zone\":1.5,\"activate\":\"\",\"invert_x\":false,\"invert_y\":false}"
+    },
+    {
+      "name": "omegag-prefix-conversion",
+      "ok": true,
+      "detail": "7 prefix cases ok"
+    },
+    {
+      "name": "omegag-deterministic-escaping",
+      "ok": true,
+      "detail": "deterministic=true roundtrip=true target=tmux:previous-window -t 'my session' schema=true warnings=none"
     },
     {
       "name": "omegag-key-compat",
@@ -195,9 +335,19 @@
       "detail": "3.4 83 ok / DC,PPage rejected; 3.7 86 ok / DC,PPage rejected"
     },
     {
+      "name": "spatial-replay-3.4",
+      "ok": true,
+      "detail": "checked=65 failures=0 cleaned=true"
+    },
+    {
+      "name": "spatial-replay-3.7",
+      "ok": true,
+      "detail": "checked=65 failures=0 cleaned=true"
+    },
+    {
       "name": "image-red-square",
       "ok": true,
-      "detail": "ok=true center=246,2,3 maxDelta=21 coverage=1"
+      "detail": "ok=true sha=af7b30646793 center=246,2,3 maxDelta=21 coverage=1 prompt=true"
     },
     {
       "name": "image-apple-pixel",
