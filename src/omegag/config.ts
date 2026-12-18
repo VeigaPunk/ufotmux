@@ -329,7 +329,15 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
   }
   const rgb = lightbar ?? DEFAULT_LIGHTBAR;
 
-  const touchpadEnabled = options.touchpad?.enabled ?? false;
+  let touchpadEnabled = false;
+  if (options.touchpad?.enabled !== undefined) {
+    const enabled = options.touchpad.enabled;
+    if (typeof enabled === "boolean") {
+      touchpadEnabled = enabled;
+    } else {
+      warnings.push(`invalid touchpad enabled "${String(enabled)}"; using false`);
+    }
+  }
   let touchpadSensitivity = 1.0;
   if (options.touchpad?.sensitivity !== undefined) {
     const sensitivity = options.touchpad.sensitivity;
@@ -452,10 +460,14 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
       const value = buttons[key]!;
       if (value === "") continue;
       const actionCheck = validateOmegaGAction(value);
-      if (actionCheck.ok && !hasUnpairedSurrogate(value)) continue;
-      const reason = actionCheck.ok
-        ? "contains an unpaired UTF-16 surrogate"
-        : actionCheck.error ?? "invalid action";
+      const hasSurrogate = hasUnpairedSurrogate(value);
+      const hasNul = value.includes("\0");
+      if (actionCheck.ok && !hasSurrogate && !hasNul) continue;
+      const reason = !actionCheck.ok
+        ? actionCheck.error ?? "invalid action"
+        : hasSurrogate
+          ? "contains an unpaired UTF-16 surrogate"
+          : "must not contain NUL";
       if (!overridden.has(key)) {
         warnings.push(
           `invalid default button "${key}" action ${JSON.stringify(value)}: ${reason}; clearing`,
@@ -485,7 +497,7 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
     const longValue = buttons[longKey]!;
     if (longValue === "") continue;
     const longCheck = validateOmegaGAction(longValue);
-    if (!longCheck.ok || hasUnpairedSurrogate(longValue)) {
+    if (!longCheck.ok || hasUnpairedSurrogate(longValue) || longValue.includes("\0")) {
       warnings.push(
         `invalid button "${longKey}" action ${JSON.stringify(longValue)}; clearing`,
       );

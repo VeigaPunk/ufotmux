@@ -29,7 +29,12 @@ import { applyConfigToServer, renderConfig } from "../src/bootstrap/index.ts";
 import { snapshotFromFixture } from "../src/spatial/index.ts";
 import { actionsForSnapshot } from "../src/spatial/actions.ts";
 import { SpatialActionPlanner } from "../src/spatial/plan.ts";
-import { checkOmegaGKeyCompat, emitOmegaGConfig } from "../src/omegag/index.ts";
+import {
+  checkOmegaGKeyCompat,
+  emitOmegaGConfig,
+  validateOmegaGAction,
+  validateOmegaGConfigObject,
+} from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import {
   evaluateAutoresearchEvidence,
@@ -266,6 +271,83 @@ async function spatialAndOmegaGChecks(): Promise<void> {
     "omegag-targets",
     omegag.toml.includes("-t main:0") && omegag.toml.includes("-t main"),
     "tmux actions carry explicit session/window targets",
+  );
+  const parsedOmegaG = Bun.TOML.parse(omegag.toml) as Record<string, any>;
+  const omegagSchema = validateOmegaGConfigObject(parsedOmegaG);
+  const omegagButtons = parsedOmegaG.buttons as Record<string, string>;
+  const firstTable = omegag.toml.indexOf("\n[");
+  const topLevelOk =
+    firstTable > 0 &&
+    omegag.toml.startsWith(`profiles = ${parsedOmegaG.profiles}\n`) &&
+    omegag.toml.indexOf("\nlong_press_ms = ") >= 0 &&
+    omegag.toml.indexOf("\nlong_press_ms = ") < firstTable;
+  check(
+    "omegag-schema",
+    omegagSchema.ok && topLevelOk && Object.keys(omegagButtons).length === 42,
+    omegagSchema.ok
+      ? `config.rs schema ok; top-level scalars before tables=${topLevelOk}; 42 buttons; tables=${Object.keys(parsedOmegaG).join(",")}`
+      : `errors=${omegagSchema.errors.join("; ")}`,
+  );
+  const nonEmptyActions = Object.entries(omegagButtons).filter(([, value]) => value !== "");
+  const invalidActions = nonEmptyActions.filter(([, value]) => !validateOmegaGAction(value).ok);
+  check(
+    "omegag-actions-valid",
+    invalidActions.length === 0,
+    invalidActions.length === 0 ? `${nonEmptyActions.length} non-empty button actions valid` : `invalid=${invalidActions.map(([k]) => k).join(",")}`,
+  );
+  const touchpad = parsedOmegaG.touchpad as Record<string, any>;
+  const gyro = parsedOmegaG.gyro as Record<string, any>;
+  check(
+    "omegag-motion-tables",
+    touchpad.enabled === false && touchpad.sensitivity === 1 && touchpad.acceleration === true &&
+      gyro.enabled === false && gyro.sensitivity === 12 && gyro.dead_zone === 1.5 &&
+      gyro.activate === "" && gyro.invert_x === false && gyro.invert_y === false,
+    `touchpad=${JSON.stringify(touchpad)} gyro=${JSON.stringify(gyro)}`,
+  );
+  const prefixCases: Array<[string, string | null]> = [
+    ["C-Space", "Ctrl+Space"],
+    ["M-A", "Alt+Shift+a"],
+    ["M-&", "Alt+Shift+7"],
+    ["S-&", "Shift+7"],
+    ["M-{", "Alt+Shift+["],
+    ["C-M-b", "Ctrl+Alt+b"],
+    ["None", null],
+  ];
+  const prefixFailures: string[] = [];
+  for (const [input, expected] of prefixCases) {
+    const emitted = emitOmegaGConfig({ prefix: input });
+    const got = ((Bun.TOML.parse(emitted.toml) as Record<string, any>).tmux?.prefix ?? null) as string | null;
+    if (got !== expected) prefixFailures.push(`${input}->${got} (want ${expected})`);
+  }
+  check(
+    "omegag-prefix-conversion",
+    prefixFailures.length === 0,
+    prefixFailures.length === 0 ? `${prefixCases.length} prefix cases ok` : prefixFailures.join("; "),
+  );
+  const hostile = 'text:it\'s "quoted" \\ path\nline';
+  const escalA = emitOmegaGConfig({
+    session: "my session",
+    window: "my session:2",
+    prefix: "C-Space",
+    buttons: { cross: hostile, dpad_up: "tmux:select-pane -t 'main:0' -U" },
+  });
+  const escalB = emitOmegaGConfig({
+    session: "my session",
+    window: "my session:2",
+    prefix: "C-Space",
+    buttons: { dpad_up: "tmux:select-pane -t 'main:0' -U", cross: hostile },
+  });
+  const escalParsed = Bun.TOML.parse(escalA.toml) as Record<string, any>;
+  const escalSchema = validateOmegaGConfigObject(escalParsed);
+  check(
+    "omegag-deterministic-escaping",
+    escalA.toml === escalB.toml &&
+      escalA.warnings.length === 0 &&
+      escalSchema.ok &&
+      escalParsed.buttons.cross === hostile &&
+      escalParsed.buttons.l1 === "tmux:previous-window -t 'my session'" &&
+      escalParsed.tmux.prefix === "Ctrl+Space",
+    `deterministic=${escalA.toml === escalB.toml} roundtrip=${escalParsed.buttons.cross === hostile} target=${escalParsed.buttons.l1} schema=${escalSchema.ok} warnings=${escalA.warnings.join("; ") || "none"}`,
   );
   const tokens = (version: "3.4" | "3.7") => {
     const text = readFileSync(join(REPO_ROOT, "src", "fixtures", "tmux", version, "keys.txt"), "utf8");

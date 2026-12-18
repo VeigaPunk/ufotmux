@@ -446,11 +446,13 @@ describe("emitOmegaGConfig", () => {
         l1_long: "text:held",
         l2_long: "profile:next",
         r1_long: "mouse:right",
+        r2: "text:bad\0nul",
       },
     });
     const parsed = parseToml(result.toml);
     expect(parsed.buttons.cross).toBe("tmux:display-message -t main:0 bettermux");
     expect(parsed.buttons.circle).toBe("tmux:copy-mode -t main:0");
+    expect(parsed.buttons.r2).toBe("tmux:resize-pane -t main:0 -R 2");
     expect(parsed.buttons.l3_long).toBe("");
     expect(parsed.buttons.r3).toBe("mouse:left");
     expect(parsed.buttons.r3_long).toBe("tmux:display-message -t main:0 held");
@@ -463,6 +465,9 @@ describe("emitOmegaGConfig", () => {
     ).toBe(true);
     expect(
       result.warnings.some((w) => w.includes('invalid button "circle"') && w.includes("using default")),
+    ).toBe(true);
+    expect(
+      result.warnings.some((w) => w.includes('invalid button "r2"') && w.includes("must not contain NUL")),
     ).toBe(true);
     expect(
       result.warnings.some((w) => w.includes('invalid button "l3_long"') && w.includes("clearing")),
@@ -560,6 +565,12 @@ describe("emitOmegaGConfig", () => {
     });
     expect(badAccel.warnings).toEqual(['invalid touchpad acceleration "yes"; using true']);
     expect(parseToml(badAccel.toml).touchpad.acceleration).toBe(true);
+
+    const badEnabled = emitOmegaGConfig({
+      touchpad: { enabled: "yes" as unknown as boolean },
+    });
+    expect(badEnabled.warnings).toEqual(['invalid touchpad enabled "yes"; using false']);
+    expect(parseToml(badEnabled.toml).touchpad.enabled).toBe(false);
 
     const gyro = emitOmegaGConfig({
       gyro: {
