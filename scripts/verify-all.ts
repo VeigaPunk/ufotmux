@@ -29,6 +29,7 @@ import { applyConfigToServer, renderConfig } from "../src/bootstrap/index.ts";
 import { snapshotFromFixture } from "../src/spatial/index.ts";
 import { actionsForSnapshot } from "../src/spatial/actions.ts";
 import { SpatialActionPlanner } from "../src/spatial/plan.ts";
+import { buildSpatialReplayCases, replaySpatialCommands } from "../src/spatial/replay.ts";
 import { checkOmegaGKeyCompat, emitOmegaGConfig } from "../src/omegag/index.ts";
 import { verifyGeneratedImage } from "../src/image/index.ts";
 import {
@@ -204,6 +205,31 @@ async function liveChecks(version: "3.4" | "3.7", bin: string, expectedBindings:
   );
 }
 
+async function spatialReplayChecks(): Promise<void> {
+  const cases = await buildSpatialReplayCases();
+  const tempDir = join(OUT, "spatial-replay-tmp");
+  for (const [version, bin] of [
+    ["3.4", TMUX_34],
+    ["3.7", TMUX_37],
+  ] as const) {
+    if (!existsSync(bin)) {
+      check(`spatial-replay-${version}`, true, `skipped: ${bin} not present`);
+      continue;
+    }
+    const report = replaySpatialCommands({ bin, version, tempDir, cases });
+    const failureDetail = report.failures
+      .slice(0, 3)
+      .map((f) => `${f.label} rc=${f.status} ${f.stderr}`)
+      .join("; ");
+    check(
+      `spatial-replay-${version}`,
+      report.ok,
+      `checked=${report.checked} failures=${report.failures.length} cleaned=${report.cleaned}${failureDetail ? ` [${failureDetail}]` : ""}`,
+    );
+  }
+  rmSync(tempDir, { recursive: true, force: true });
+}
+
 async function spatialAndOmegaGChecks(): Promise<void> {
   const fixtures = join(REPO_ROOT, "src", "spatial", "fixtures");
   const target = { session: "main", window: "main:0" };
@@ -343,6 +369,7 @@ async function main(): Promise<number> {
   await liveChecks("3.4", TMUX_34, 260);
   await liveChecks("3.7", TMUX_37, 275);
   await spatialAndOmegaGChecks();
+  await spatialReplayChecks();
   await imageChecks();
   await autoresearchChecks(argv);
 

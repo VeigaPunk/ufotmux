@@ -76,7 +76,19 @@ describe("mapNavAction", () => {
       "main:0",
       "-L",
     ]);
-    expect(mapNavAction(snapshot({ nav: "none", dpad: "none" }), target)).toBeNull();
+    expect(argv(mapNavAction(snapshot({ nav: "none", dpad: "none" }), target))).toBeNull();
+    expect(argv(mapNavAction(snapshot({ dpad: "bogus", nav: "up" }), target))).toEqual([
+      "select-pane",
+      "-t",
+      "main:0",
+      "-U",
+    ]);
+    expect(argv(mapNavAction(snapshot({ dpad: null as unknown as string, nav: "down" }), target))).toEqual([
+      "select-pane",
+      "-t",
+      "main:0",
+      "-D",
+    ]);
   });
 
   test("accepts a pre-qualified target window", () => {
@@ -149,8 +161,14 @@ describe("mapStickActions", () => {
       ["send-keys", "-X", "-t", "main:0", "scroll-down"],
     ]);
 
-    const rightLeft = snapshot({ sticks: { left: stick("none", 0, 0, 0), right: stick("left", 1, -1, 0) } });
+    const rightLeft = snapshot({
+      nav: "left",
+      sticks: { left: stick("none", 0, 0, 0), right: stick("left", 1, -1, 0) },
+    });
     expect(mapStickActions(rightLeft, target, { inCopyMode: true })).toEqual([]);
+    expect(actionsForSnapshot(rightLeft, target, { inCopyMode: true }).actions.map((a) => a.argv)).toEqual([
+      ["select-pane", "-t", "main:0", "-L"],
+    ]);
     expect(mapStickActions(rightLeft, target).map((a) => a.argv)).toEqual([
       ["resize-pane", "-t", "main:0", "-L", "4"],
     ]);
@@ -389,6 +407,27 @@ describe("mapTouchAction", () => {
       "-t",
       "%0",
     ]);
+
+    const numericIds: PaneRect[] = [
+      { id: "%10", left: 0, top: 0, width: 120, height: 40 },
+      { id: "%2", left: 0, top: 0, width: 120, height: 40 },
+    ];
+    // Full-rectangle tie breaks by numeric pane id, not lexicographic "%10" < "%2".
+    expect(argv(mapTouchAction(center, target, { paneRects: numericIds, windowSize }))).toEqual([
+      "select-pane",
+      "-t",
+      "%2",
+    ]);
+
+    const malformedFirst: PaneRect[] = [
+      { id: "%bad", left: 0, top: 0, width: 120, height: 40 },
+      { id: "4", left: 0, top: 0, width: 120, height: 40 },
+    ];
+    expect(argv(mapTouchAction(center, target, { paneRects: malformedFirst, windowSize }))).toEqual([
+      "select-pane",
+      "-t",
+      "%4",
+    ]);
   });
 
   test("static mapping is used when geometry inputs are incomplete", () => {
@@ -423,6 +462,31 @@ describe("mapTouchAction", () => {
         }),
       ),
     ).toEqual(["select-pane", "-t", "main:0.{top-left}"]);
+    expect(
+      argv(
+        mapTouchAction(
+          snapshot({
+            touches: [
+              touch({
+                zone: " bottom-right ",
+                cell_x: Number.NaN,
+                cell_y: Number.NaN,
+                raw_x: Number.NaN,
+                raw_y: Number.NaN,
+              }),
+            ],
+          }),
+          target,
+          {
+            paneRects: [
+              { id: "%0", left: 0, top: 0, width: 60, height: 40 },
+              { id: "%1", left: 60, top: 0, width: 60, height: 40 },
+            ],
+            windowSize: { width: 120, height: 40 },
+          },
+        ),
+      ),
+    ).toEqual(["select-pane", "-t", "%1"]);
   });
 });
 
@@ -432,12 +496,21 @@ describe("mapButtonActions", () => {
       buttons: ["face.right", "shoulder.r1", "face.bottom", "touchpad.click", "stick.l3", "shoulder.l1"],
     });
     expect(mapButtonActions(snap, target).map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main"],
-      ["next-window", "-t", "main"],
-      ["last-window", "-t", "main"],
+      ["previous-window", "-t", "main:0"],
+      ["next-window", "-t", "main:0"],
+      ["last-window", "-t", "main:0"],
       ["copy-mode", "-t", "main:0"],
       ["display-message", "-t", "main:0", "bettermux"],
       ["resize-pane", "-Z", "-t", "main:0"],
+    ]);
+    expect(
+      mapButtonActions(snapshot({ buttons: ["shoulder.l1", "shoulder.r1", "stick.l3"] }), fullTarget).map(
+        (a) => a.argv,
+      ),
+    ).toEqual([
+      ["previous-window", "-t", "main:0"],
+      ["next-window", "-t", "main:0"],
+      ["last-window", "-t", "main:0"],
     ]);
   });
 
@@ -463,9 +536,9 @@ describe("mapButtonActions", () => {
       ["display-message", "-t", "main:0", "bettermux"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: ["l1", "r1", "l3"] }), target).map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main"],
-      ["next-window", "-t", "main"],
-      ["last-window", "-t", "main"],
+      ["previous-window", "-t", "main:0"],
+      ["next-window", "-t", "main:0"],
+      ["last-window", "-t", "main:0"],
     ]);
     expect(mapButtonActions(snapshot({ buttons: [] }), target)).toEqual([]);
   });
@@ -483,7 +556,7 @@ describe("actionsForSnapshot", () => {
     });
     const plan = actionsForSnapshot(snap, target);
     expect(plan.actions.map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main"],
+      ["previous-window", "-t", "main:0"],
       ["display-message", "-t", "main:0", "bettermux"],
       ["select-pane", "-t", "main:0", "-U"],
       ["select-pane", "-t", "main:0.{top-left}"],
@@ -510,7 +583,7 @@ describe("actionsForSnapshot", () => {
       target,
     );
     expect(leftResize.actions.map((a) => a.argv)).toEqual([
-      ["previous-window", "-t", "main"],
+      ["previous-window", "-t", "main:0"],
       ["resize-pane", "-t", "main:0", "-U", "2"],
     ]);
 
@@ -525,6 +598,18 @@ describe("actionsForSnapshot", () => {
     );
     expect(rightCopy.actions.map((a) => a.argv)).toEqual([["send-keys", "-X", "-t", "main:0", "scroll-up"]]);
     expect(rightCopy.held).toEqual([{ source: "stick.right", value: "up" }]);
+
+    // Horizontal right-stick motion has no copy-mode scroll action, so nav is not suppressed.
+    const rightCopyLeft = actionsForSnapshot(
+      snapshot({
+        nav: "left",
+        sticks: { left: stick("none", 0, 0, 0), right: stick("left", 0.5, -0.5, 0) },
+      }),
+      target,
+      { inCopyMode: true },
+    );
+    expect(rightCopyLeft.actions.map((a) => a.argv)).toEqual([["select-pane", "-t", "main:0", "-L"]]);
+    expect(rightCopyLeft.held).toEqual([]);
 
     // Diagonal dpad represented by per-button names collapses to the vertical-priority nav action.
     const diagonal = actionsForSnapshot(
