@@ -383,6 +383,38 @@ async function emitFixtureCheck(version: FixtureTmuxVersion): Promise<string> {
     assertEqual(skippedNames, [], "3.8 skipped names");
   }
 
+  const baseNames = [
+    "status-style",
+    "pane-border-style",
+    "pane-active-border-style",
+    "message-style",
+    "cursor-colour",
+    "cursor-style",
+  ];
+  const expectedNames =
+    version === "3.4"
+      ? baseNames
+      : version === "3.7"
+        ? [...baseNames, "prompt-cursor-style", "prompt-cursor-colour"]
+        : [
+            ...baseNames,
+            "prompt-cursor-style",
+            "prompt-cursor-colour",
+            "prompt-command-cursor-colour",
+          ];
+  const emittedOptionNames = result.lines.map((line) => {
+    const match = /^set -g ([A-Za-z0-9_-]+) /.exec(line);
+    assert(match !== null, `tmux ${version}: unparseable emitted line: ${line}`);
+    return match[1]!;
+  });
+  assertEqual(emittedOptionNames, expectedNames, `tmux ${version}: emitted option names`);
+  for (const skippedName of skippedNames) {
+    assert(
+      !emittedOptionNames.includes(skippedName),
+      `tmux ${version}: skipped option ${skippedName} was emitted`,
+    );
+  }
+
   const known = fixtureOptionNameSet(raw);
   for (const line of result.lines) {
     const match = /^set -g ([A-Za-z0-9_-]+) (.*)$/.exec(line);
@@ -486,12 +518,15 @@ async function probeWithDir(
   binPath: string,
   dir: string,
 ): Promise<{ raw: TmuxProbeRaw; cleaned: boolean }> {
-  rmSync(dir, { recursive: true, force: true });
   try {
     const result = await probeTmux(binPath, { tempDir: dir });
     return { raw: result.raw, cleaned: result.cleaned };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmdirSync(dir);
+    } catch {
+      // shared parent still holds another run's probe dir; probeTmux already removed ours
+    }
     try {
       rmdirSync(dirname(dir));
     } catch {
@@ -542,11 +577,23 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
     if (!condition) failures.push(message);
   };
 
-  const tmpdir = join(OUT, "theme-verify-tmp", `run-${version}-${process.pid}`);
-  rmSync(tmpdir, { recursive: true, force: true });
-  mkdirSync(tmpdir, { recursive: true });
+  const runDirName = `run-${version}-${process.pid}`;
   const socketName = `b${version.replace(".", "")}`;
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+  let tmpdir = join(OUT, "theme-verify-tmp", runDirName);
+  let runTmpLabel = `out/theme-verify-tmp/${runDirName}`;
+  if (Buffer.byteLength(join(tmpdir, `tmux-${uid}`, socketName), "utf8") > 107) {
+    if (SHORT_SCRATCH_ROOT === null) {
+      throw new Error(`isolated tmux socket path exceeds 107 bytes under ${tmpdir}`);
+    }
+    tmpdir = join(SHORT_SCRATCH_ROOT, "theme-verify-tmp", runDirName);
+    runTmpLabel = `fallback(${tmpdir})[socket-limit]`;
+    if (Buffer.byteLength(join(tmpdir, `tmux-${uid}`, socketName), "utf8") > 107) {
+      throw new Error(`fallback tmux socket path still exceeds 107 bytes under ${tmpdir}`);
+    }
+  }
+  rmSync(tmpdir, { recursive: true, force: true });
+  mkdirSync(tmpdir, { recursive: true });
   const socketPath = join(tmpdir, `tmux-${uid}`, socketName);
   const env: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmpdir };
   delete env.TMUX;
@@ -555,7 +602,7 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
   const tmux = (args: string[], input?: string): RunResult =>
     runTmuxSync(bin!, [...commonArgs, ...args], env, input);
 
-  const detailParts: string[] = [`bin=${bin}`, `-V=${versionRaw}`];
+  const detailParts: string[] = [`bin=${bin}`, `-V=${versionRaw}`, `runTmp=${runTmpLabel}`];
   let actualSocketPath = socketPath;
   let cleanupAsserted = false;
 
@@ -573,8 +620,8 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
       ) {
         const fallbackProbeDir = join(
           SHORT_SCRATCH_ROOT,
-          "theme-verify-tmp",
-          `probe-${version}`,
+          "t",
+          `probe-${version}-${process.pid}`,
         );
         probeResult = await probeWithDir(bin, fallbackProbeDir);
         detailParts.push(`probeTmp=fallback(${fallbackProbeDir})[90-byte-limit]`);
@@ -749,9 +796,16 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
       detailParts.push("cleanup=ok(socket absent,tmpdir removed)");
     }
     try {
-      rmdirSync(join(OUT, "theme-verify-tmp"));
+      rmdirSync(dirname(tmpdir));
     } catch {
       // parent still holds other temp dirs
+    }
+    if (dirname(tmpdir) !== join(OUT, "theme-verify-tmp")) {
+      try {
+        rmdirSync(join(OUT, "theme-verify-tmp"));
+      } catch {
+        // parent still holds other temp dirs
+      }
     }
   }
 

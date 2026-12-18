@@ -98,12 +98,28 @@ describe("theme live verification gate", () => {
       );
       expect(report.checks.some((check) => check.name === "option-names" && check.ok)).toBe(true);
 
-      const live34 = report.checks.find((check) => check.name === "live-3.4");
-      if (live34 === undefined) throw new Error("missing live-3.4 check");
-      if (!existsSync("/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux")) {
-        expect(live34.detail.startsWith("skipped:")).toBe(true);
+      for (const { name, path } of [
+        { name: "live-3.4", path: "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux" },
+        { name: "live-3.7", path: "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux" },
+      ]) {
+        const live = report.checks.find((check) => check.name === name);
+        if (live === undefined) throw new Error(`missing ${name} check`);
+        if (!existsSync(path)) {
+          expect(live.detail).toBe(`skipped: ${path} absent`);
+        } else {
+          expect(live.detail.includes("cleanup=ok")).toBe(true);
+        }
+      }
+      const live38 = report.checks.find((check) => check.name === "live-3.8");
+      if (live38 === undefined) throw new Error("missing live-3.8 check");
+      const pathHasTmux = (process.env.PATH ?? "")
+        .split(":")
+        .filter((entry) => entry !== "")
+        .some((entry) => existsSync(join(entry, "tmux")));
+      if (!existsSync("/usr/bin/tmux") && !pathHasTmux) {
+        expect(live38.detail).toBe("skipped: /usr/bin/tmux absent");
       } else {
-        expect(live34.detail.includes("cleanup=ok")).toBe(true);
+        expect(live38.detail.includes("cleanup=ok")).toBe(true);
       }
 
       expect(existsSync(REPORT_PATH)).toBe(true);
