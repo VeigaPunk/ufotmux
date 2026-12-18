@@ -41,8 +41,10 @@ import { runBridgeProbe } from "../src/bridge/index.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   parseAutoresearchSummary,
+  type AutoresearchCommit,
 } from "../src/autoresearch/index.ts";
 import type { FixtureTmuxVersion } from "../src/tmux/index.ts";
 import type { TmuxProbeRaw } from "../src/contracts.ts";
@@ -526,8 +528,23 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
     return;
   }
   const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
-  const commits = repoDir !== undefined && existsSync(join(repoDir, ".git")) ? await gitCommitsInRange(repoDir, initialCommitOf(repoDir)) : undefined;
-  const verdict = evaluateAutoresearchEvidence({ summary, commits, direction: "lower", requireCommits: commits !== undefined });
+  let commits: AutoresearchCommit[] | undefined;
+  let worktreeDirty: string[] | undefined;
+  let initialCommit: string | undefined;
+  if (repoDir !== undefined && existsSync(join(repoDir, ".git"))) {
+    initialCommit = initialCommitOf(repoDir);
+    commits = await gitCommitsInRange(repoDir, initialCommit);
+    worktreeDirty = await gitWorktreeStatus(repoDir);
+  }
+  const direction = summary.direction === "higher" ? "higher" : "lower";
+  const verdict = evaluateAutoresearchEvidence({
+    summary,
+    commits,
+    worktreeDirty,
+    initialCommit,
+    direction,
+    requireCommits: commits !== undefined,
+  });
   const failed = verdict.checks.filter((c) => !c.ok).map((c) => `${c.name}(${c.detail})`);
   check(
     "autoresearch-evidence",

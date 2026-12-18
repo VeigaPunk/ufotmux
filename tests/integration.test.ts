@@ -292,27 +292,105 @@ describe("autoresearch evidence contract", () => {
     baselineMetric: 25.0,
     bestMetric: 12.5,
   };
+  type VerdictCheck = { name: string; ok: boolean; detail: string };
+  type VerdictPayload = {
+    ok: boolean;
+    verdict?: { ok: boolean; improved: boolean; checks: VerdictCheck[] };
+  };
+
+  function git(dir: string, args: string[]): string {
+    const result = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr ?? "")}`);
+    }
+    return String(result.stdout ?? "").trim();
+  }
+
+  function makeEvidenceRepo(name: string): string {
+    const dir = join(TMP, name);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(join(dir, "work", "color"), { recursive: true });
+    git(dir, ["init", "-q", "-b", "main"]);
+    git(dir, ["config", "user.email", "integration-test@example.com"]);
+    git(dir, ["config", "user.name", "Integration Test"]);
+    writeFileSync(join(dir, "work", "color", "index.js"), "v1\n");
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "baseline"]);
+    writeFileSync(join(dir, "work", "color", "index.js"), "v2\n");
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "optimize"]);
+    return dir;
+  }
 
   test("clean improved evidence passes; dirty evidence fails", () => {
-    expect(evaluateAutoresearchEvidence({ summary: clean }).ok).toBe(true);
+    const commits = [{ hash: "a".repeat(40), paths: ["work/color/index.js"] }];
+    expect(evaluateAutoresearchEvidence({ summary: clean, commits, worktreeDirty: [] }).ok).toBe(true);
+    const summaryOnly = evaluateAutoresearchEvidence({ summary: clean });
+    expect(summaryOnly.ok).toBe(false);
+    expect(summaryOnly.checks.find((entry) => entry.name === "commits")?.ok).toBe(false);
+    expect(summaryOnly.checks.find((entry) => entry.name === "commitScope")?.ok).toBe(false);
     const dirty = { ...clean, guardFailedEver: true };
-    expect(evaluateAutoresearchEvidence({ summary: dirty }).ok).toBe(false);
+    expect(evaluateAutoresearchEvidence({ summary: dirty, commits }).ok).toBe(false);
     const noImprovement = { ...clean, bestMetric: 25.0 };
-    expect(evaluateAutoresearchEvidence({ summary: noImprovement }).improved).toBe(false);
-    expect(evaluateAutoresearchEvidence({ summary: noImprovement }).ok).toBe(false);
+    const noImprovementVerdict = evaluateAutoresearchEvidence({ summary: noImprovement, commits });
+    expect(noImprovementVerdict.improved).toBe(false);
+    expect(noImprovementVerdict.ok).toBe(false);
     const scoped = { ...clean, outsideScope: ["work/frozen.txt"] };
-    expect(evaluateAutoresearchEvidence({ summary: scoped }).ok).toBe(false);
+    expect(evaluateAutoresearchEvidence({ summary: scoped, commits }).ok).toBe(false);
   });
 
-  test("CLI offline verify-autoresearch accepts a clean summary", () => {
+  test("CLI offline verify-autoresearch rejects summary-only and accepts clean summary + repo", () => {
     mkdirSync(TMP, { recursive: true });
+    const repoDir = makeEvidenceRepo("autoresearch-clean-repo");
     const summaryPath = join(TMP, "summary.json");
     writeFileSync(summaryPath, JSON.stringify(clean));
-    const result = runCli(["verify-autoresearch", "--summary", summaryPath, "--json"]);
+
+    const summaryOnly = runCli(["verify-autoresearch", "--summary", summaryPath, "--json"]);
+    expect(summaryOnly.status).toBe(1);
+    const summaryOnlyParsed = JSON.parse(summaryOnly.stdout) as VerdictPayload;
+    expect(summaryOnlyParsed.ok).toBe(false);
+    expect(summaryOnlyParsed.verdict?.improved).toBe(true);
+    expect(summaryOnlyParsed.verdict?.checks.find((entry) => entry.name === "commits")?.ok).toBe(false);
+    expect(summaryOnlyParsed.verdict?.checks.find((entry) => entry.name === "commitScope")?.ok).toBe(false);
+
+    const result = runCli(["verify-autoresearch", "--summary", summaryPath, "--commits-from", repoDir, "--json"]);
     expect(result.status).toBe(0);
-    const parsed = JSON.parse(result.stdout);
+    const parsed = JSON.parse(result.stdout) as VerdictPayload;
     expect(parsed.ok).toBe(true);
-    expect(parsed.verdict.improved).toBe(true);
+    expect(parsed.verdict?.improved).toBe(true);
+    expect(parsed.verdict?.checks.find((entry) => entry.name === "worktreeClean")?.ok).toBe(true);
+  });
+
+  test("CLI derives direction higher from summary unless --direction overrides", () => {
+    mkdirSync(TMP, { recursive: true });
+    const repoDir = makeEvidenceRepo("autoresearch-higher-repo");
+    const summaryPath = join(TMP, "higher-summary.json");
+    writeFileSync(
+      summaryPath,
+      JSON.stringify({ ...clean, direction: "higher", baselineMetric: 1, bestMetric: 2 }),
+    );
+
+    const higher = runCli(["verify-autoresearch", "--summary", summaryPath, "--commits-from", repoDir, "--json"]);
+    expect(higher.status).toBe(0);
+    const parsed = JSON.parse(higher.stdout) as VerdictPayload;
+    expect(parsed.ok).toBe(true);
+    expect(parsed.verdict?.improved).toBe(true);
+    expect(parsed.verdict?.checks.find((entry) => entry.name === "improved")?.detail).toContain("higher is better");
+
+    const override = runCli([
+      "verify-autoresearch",
+      "--summary",
+      summaryPath,
+      "--commits-from",
+      repoDir,
+      "--direction",
+      "lower",
+      "--json",
+    ]);
+    expect(override.status).toBe(1);
+    const overridden = JSON.parse(override.stdout) as VerdictPayload;
+    expect(overridden.ok).toBe(false);
+    expect(overridden.verdict?.improved).toBe(false);
   });
 });
 

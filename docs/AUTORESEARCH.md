@@ -25,8 +25,8 @@ check, because a zero exit code alone does **not** prove a clean improvement.
    digests and the single trusted `METRIC <name>=<value>` line live in the parent
    process. `bwrap` is a hard requirement: without it the substrate fails closed.
 4. `bun scripts/verify-autoresearch.ts` (or `runAutoresearchLoop`) parses
-   `summary.json`, reads commits from the initial commit to `HEAD`, and evaluates
-   the evidence contract below.
+   `summary.json`, reads commits from the initial commit to `HEAD`, checks the
+   worktree status, and evaluates the evidence contract below.
 
 ## Commands
 
@@ -67,6 +67,14 @@ bun scripts/verify-autoresearch.ts \
   --json
 ```
 
+When `--commits-from` is provided, offline mode also inspects the repository
+worktree. A summary alone cannot pass when the metric improved: commit evidence
+is mandatory, so both `commits` and `commitScope` fail with no commit evidence.
+`--direction lower|higher` overrides the direction inferred from
+`summary.direction`; without it, `direction: "higher"` selects higher-is-better
+and anything else defaults to lower-is-better. `--require-commits` remains
+accepted for backwards compatibility.
+
 Underlying harness commands (invoked by `runAutoresearchLoop` from
 `rosebutton-agent`, never through a shell string):
 
@@ -94,23 +102,45 @@ Every check must pass for `ok: true`:
 - `baselineMetric` and `bestMetric` are finite numbers and `bestMetric` strictly
   improves on `baselineMetric` (`lower`: best < baseline; `higher`: best >
   baseline). `improved` must be true.
-- Commit evidence (`commits` provided or `requireCommits`):
-  - at least one commit exists whenever the metric improved;
-  - every changed path in every commit is strictly under `work/` — paths such as
-    `bench/...`, `golden/...`, `autoresearch.sh`, `fixture/...`, absolute paths
-    or `..` escapes fail `commitScope`.
+- Commit evidence (checked whenever `commits` is provided, `requireCommits` is
+  true, or the metric improved — an improved metric without commit evidence
+  FAILs both `commits` and `commitScope`):
+  - `commits`: at least one commit exists whenever the metric improved;
+  - `commitScope`: every changed path in every commit is strictly under `work/`
+    — paths such as `bench/...`, `golden/...`, `autoresearch.sh`, `fixture/...`,
+    absolute paths or `..` escapes fail `commitScope`. Merge commits are
+    diffed against their first parent
+    (`git log --diff-merges=first-parent`), so conflict resolutions touching
+    frozen paths are caught.
+- `worktreeClean` (checked only when repository worktree evidence is available,
+  e.g. offline `--commits-from`, live loops, and `verify-all`): the worktree
+  must have no modified, staged, renamed or untracked paths
+  (`git status --porcelain=v1 -z --untracked-files=all`).
+- `baselineCommit` (checked when repository evidence is available and
+  `summary.baselineCommit` is present): it must match the repository root commit,
+  so amending or replacing the baseline history fails closed.
 
 `summary.json` fields checked by the grader: `outcome`, `ompExitCode`,
 `promptStatus`, `promptCompleted`, `guardFailedEver`, `auditFailedEver`,
 `outsideScope`, `baselineMetric`, `bestMetric`, plus `direction` (used for
 direction). Git commits are read with
-`git -C <repo> log --format=%H --name-only --no-renames <initial>..HEAD`.
+`git -C <repo> log --format=%H --name-only --no-renames --diff-merges=first-parent <initial>..HEAD`;
+worktree dirtiness is read with
+`git -C <repo> status --porcelain=v1 -z --untracked-files=all`.
 
 ## Pitfalls
 
 - **Exit 0 is not clean.** The driver can exit 0 with `outcome: "capped"` while
   `guardFailedEver: true` and/or `outsideScope` is non-empty. Always check the
-  summary fields and git history; never trust the exit code alone.
+  summary fields, git history and clean worktree; never trust the exit code
+  alone.
+- **A summary alone is not evidence of improvement.** An improved metric
+  requires commit evidence; omit `--commits-from` only to inspect non-git
+  summary checks, and expect `commits`/`commitScope` to fail.
+- **Merges can hide scope edits.** `git log --name-only` lists no paths for
+  merge commits by default; first-parent diffs catch conflict resolutions that
+  modify frozen paths. Dirty or untracked files left after the run also fail
+  `worktreeClean`.
 - **Scope violations do not fail exit.** Scope/off-limits are records, not gates:
   OMP still commits a kept run that touched frozen files, and the driver only
   surfaces it in `outsideScope` / `guardFailedEver`. An off-limits path inside

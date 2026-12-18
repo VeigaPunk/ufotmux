@@ -3,6 +3,7 @@ export {
   evaluateAutoresearchEvidence,
   parseAutoresearchSummary,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   type AutoresearchCheck,
   type AutoresearchCommit,
