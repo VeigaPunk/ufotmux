@@ -44,8 +44,8 @@ function cursorSummary(capabilities: TmuxCapabilities): string {
  * - `conf` is all lines joined with `\n` plus a trailing `\n`.
  * - Missing `optionLines`/`themeLines` (undefined) are recorded as skipped with
  *   reason `"not supplied"`; explicitly empty arrays are treated as supplied.
- * - Binding-plan conflicts are returned verbatim; skipped binding notes are
- *   merged into `skipped` as `{name, reason}`.
+ * - Caller-supplied emitter `skipped` entries and binding-plan skipped notes
+ *   are merged into `skipped` as `{name, reason}`.
  */
 export function renderConfig(input: BetterMuxConfigInput): BetterMuxConfig {
   const capabilities = input.capabilities;
@@ -79,6 +79,9 @@ export function renderConfig(input: BetterMuxConfigInput): BetterMuxConfig {
   }
   if (input.themeLines === undefined) {
     skipped.push({ name: "theme", reason: "not supplied" });
+  }
+  for (const entry of input.skipped ?? []) {
+    skipped.push({ name: entry.name, reason: entry.reason });
   }
   for (const entry of plan.skipped) {
     skipped.push({ name: entry.key, reason: entry.reason });

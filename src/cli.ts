@@ -162,11 +162,16 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
   const themeResult = emitThemeLines(theme, caps);
+  const emitterSkipped = new Map<string, { name: string; reason: string }>();
+  for (const entry of [...themeResult.skipped, ...optionResult.skipped]) {
+    if (!emitterSkipped.has(entry.name)) emitterSkipped.set(entry.name, entry);
+  }
   const config = renderConfig({
     capabilities: caps,
     dictionary: caps.dictionary,
     themeLines: themeResult.lines,
     optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
+    skipped: [...emitterSkipped.values()],
     entryKey: parsed.flags["entry-key"],
     tableName: parsed.flags["table-name"],
   });

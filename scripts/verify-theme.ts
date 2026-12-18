@@ -67,14 +67,18 @@ const TMUX_34_BIN = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
 const TMUX_37_BIN = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
 const SYSTEM_TMUX = "/usr/bin/tmux";
 const SHORT_SCRATCH_ROOT = (() => {
-  const candidates = [
-    process.env.BETTERMUX_THEME_VERIFY_TMPDIR,
-    "/fast/scratch/ufotmux/instances/inst-04",
-  ];
+  // probeTmux appends `tmux-<pid>-<2 chars>` (~15 bytes) to the temp root, and tmux
+  // sockets add `tmux-<uid>/<name>`; pick the first candidate that stays within both limits.
+  const candidates = [process.env.BETTERMUX_THEME_VERIFY_TMPDIR, join(OUT, "t")];
   for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate !== "" && existsSync(candidate)) {
-      return candidate;
-    }
+    if (typeof candidate !== "string" || candidate.trim() === "") continue;
+    const root = resolve(candidate);
+    const probeBytes = Buffer.byteLength(join(root, "p-3.7"), "utf8") + 16;
+    const socketBytes = Buffer.byteLength(
+      join(root, "r-3.7-1234567", "tmux-1000", "b38"),
+      "utf8",
+    );
+    if (probeBytes <= 90 && socketBytes <= 107) return root;
   }
   return null;
 })();
@@ -86,7 +90,9 @@ const CORPUS = [
   "#000000",
   "#ffffff",
   "#6c6c6c",
+  "#6d6d6d",
   "#767676",
+  "#d90000",
   "#123456",
   "#800000",
   "#00ff00",
@@ -200,7 +206,7 @@ async function rolesCheck(): Promise<string> {
       `${input}: muted collapsed onto bg (${first.roles.muted.hex6})`,
     );
     const mutedContrast = contrastRatio(first.roles.muted.rgb, first.roles.bg.rgb);
-    assert(mutedContrast > 1.5, `${input}: muted contrast ${mutedContrast.toFixed(3)} <= 1.5`);
+    assert(mutedContrast >= 2, `${input}: muted contrast ${mutedContrast.toFixed(3)} < 2`);
   }
 
   const pinned = themeFromColor("#1e90ff");
@@ -213,7 +219,7 @@ async function rolesCheck(): Promise<string> {
     { fgOnBg: "7.13:1", accentOnBg: "4.43:1" },
     "pinned #1e90ff contrast",
   );
-  return `${CORPUS.length}/${CORPUS.length} corpus inputs deterministic; accent=base; bg lum<0.15; fg>=4.5 with toFixed(2)+:1; alert>=4.5; muted!=bg and >1.5; #1e90ff pinned bg=#092b4d fg=#78bcff muted=#1563af alert=#ff6b6b contrast=7.13:1/4.43:1`;
+  return `${CORPUS.length}/${CORPUS.length} corpus inputs deterministic; accent=base; bg lum<0.15; fg>=4.5 with toFixed(2)+:1; alert>=4.5; muted!=bg and >=2:1; #1e90ff pinned bg=#092b4d fg=#78bcff muted=#1563af alert=#ff6b6b contrast=7.13:1/4.43:1`;
 }
 
 function solidRgba(
@@ -586,7 +592,7 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
     if (SHORT_SCRATCH_ROOT === null) {
       throw new Error(`isolated tmux socket path exceeds 107 bytes under ${tmpdir}`);
     }
-    tmpdir = join(SHORT_SCRATCH_ROOT, "theme-verify-tmp", runDirName);
+    tmpdir = join(SHORT_SCRATCH_ROOT, `r-${version}-${process.pid}`);
     runTmpLabel = `fallback(${tmpdir})[socket-limit]`;
     if (Buffer.byteLength(join(tmpdir, `tmux-${uid}`, socketName), "utf8") > 107) {
       throw new Error(`fallback tmux socket path still exceeds 107 bytes under ${tmpdir}`);
@@ -618,11 +624,7 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
         /TMUX_TMPDIR path is \d+ bytes, exceeding the 90-byte limit/.test(message) &&
         SHORT_SCRATCH_ROOT !== null
       ) {
-        const fallbackProbeDir = join(
-          SHORT_SCRATCH_ROOT,
-          "t",
-          `probe-${version}-${process.pid}`,
-        );
+        const fallbackProbeDir = join(SHORT_SCRATCH_ROOT, `p-${version}`);
         probeResult = await probeWithDir(bin, fallbackProbeDir);
         detailParts.push(`probeTmp=fallback(${fallbackProbeDir})[90-byte-limit]`);
       } else {
@@ -800,12 +802,15 @@ async function liveCheck(version: FixtureTmuxVersion): Promise<string> {
     } catch {
       // parent still holds other temp dirs
     }
-    if (dirname(tmpdir) !== join(OUT, "theme-verify-tmp")) {
-      try {
-        rmdirSync(join(OUT, "theme-verify-tmp"));
-      } catch {
-        // parent still holds other temp dirs
-      }
+    try {
+      rmdirSync(join(OUT, "t"));
+    } catch {
+      // parent still holds other temp dirs
+    }
+    try {
+      rmdirSync(join(OUT, "theme-verify-tmp"));
+    } catch {
+      // parent still holds other temp dirs
     }
   }
 

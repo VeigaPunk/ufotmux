@@ -144,6 +144,8 @@ export interface BetterMuxConfigInput {
   themeLines?: string[];
   /** Output of the tmux option gating emitter (parent supplies). */
   optionLines?: string[];
+  /** Emitter-level skipped options merged into `BetterMuxConfig.skipped`. */
+  skipped?: { name: string; reason: string }[];
   entryKey?: string;
   tableName?: string;
 }
