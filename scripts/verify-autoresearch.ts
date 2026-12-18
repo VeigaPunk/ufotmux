@@ -174,11 +174,12 @@ async function runOffline(options: CliOptions, summaryInput: string): Promise<nu
 
   let commits: AutoresearchCommit[] | undefined;
   let worktreeDirty: string[] | undefined;
+  let repoInitial: string | undefined;
   if (options.commitsFrom !== undefined && options.commitsFrom !== "") {
     const repoDir = resolve(options.commitsFrom);
     try {
-      const initial = initialCommitOf(repoDir);
-      commits = await gitCommitsInRange(repoDir, initial, "HEAD");
+      repoInitial = initialCommitOf(repoDir);
+      commits = await gitCommitsInRange(repoDir, repoInitial, "HEAD");
       worktreeDirty = await gitWorktreeStatus(repoDir);
     } catch (error) {
       console.error(`verify-autoresearch: git evidence failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -192,6 +193,7 @@ async function runOffline(options: CliOptions, summaryInput: string): Promise<nu
     summary,
     commits,
     worktreeDirty,
+    initialCommit: repoInitial,
     direction,
     requireCommits: options.requireCommits,
   });

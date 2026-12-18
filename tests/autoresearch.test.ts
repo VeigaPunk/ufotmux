@@ -136,6 +136,27 @@ describe("evaluateAutoresearchEvidence", () => {
     expect(checkOf(dirty, "worktreeClean")?.detail).toContain("work/untracked.txt");
   });
 
+  test("fails when summary.baselineCommit does not match the repository root", () => {
+    const commits = [{ hash: "e".repeat(40), paths: ["work/color/index.js"] }];
+    const root = "a".repeat(40);
+    const matching = evaluateAutoresearchEvidence({
+      summary: cleanSummary({ baselineCommit: root }),
+      commits,
+      initialCommit: root,
+    });
+    expect(matching.ok).toBe(true);
+    expect(checkOf(matching, "baselineCommit")?.ok).toBe(true);
+
+    const mismatched = evaluateAutoresearchEvidence({
+      summary: cleanSummary({ baselineCommit: "f".repeat(40) }),
+      commits,
+      initialCommit: root,
+    });
+    expect(mismatched.ok).toBe(false);
+    expect(checkOf(mismatched, "baselineCommit")?.ok).toBe(false);
+    expect(checkOf(mismatched, "baselineCommit")?.detail).toContain("does not match repository root");
+  });
+
   test("fails when guardFailedEver is true", () => {
     const verdict = evaluateAutoresearchEvidence({ summary: cleanSummary({ guardFailedEver: true }) });
     expect(verdict.ok).toBe(false);

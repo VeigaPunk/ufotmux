@@ -326,16 +326,17 @@ export async function runAutoresearchLoop(opts: RunAutoresearchOptions): Promise
 
     let commits: AutoresearchCommit[] | undefined;
     let worktreeDirty: string[] | undefined;
+    let repoInitial: string | undefined;
     let gitError: string | undefined;
     try {
-      const initial = initialCommitOf(repoDir);
-      commits = await gitCommitsInRange(repoDir, initial, "HEAD");
+      repoInitial = initialCommitOf(repoDir);
+      commits = await gitCommitsInRange(repoDir, repoInitial, "HEAD");
       worktreeDirty = await gitWorktreeStatus(repoDir);
     } catch (error) {
       gitError = errorMessage(error);
     }
 
-    if (commits === undefined || worktreeDirty === undefined) {
+    if (commits === undefined || worktreeDirty === undefined || repoInitial === undefined) {
       const verdict: AutoresearchVerdict = {
         ok: false,
         improved: false,
@@ -353,7 +354,13 @@ export async function runAutoresearchLoop(opts: RunAutoresearchOptions): Promise
     }
 
     const direction = summary.direction === "higher" ? "higher" : "lower";
-    const verdict = evaluateAutoresearchEvidence({ summary, commits, direction, worktreeDirty });
+    const verdict = evaluateAutoresearchEvidence({
+      summary,
+      commits,
+      direction,
+      worktreeDirty,
+      initialCommit: repoInitial,
+    });
     const ok = driveResult.status === 0 && verdict.ok;
     return {
       ok,

@@ -20,6 +20,7 @@ export interface EvaluateAutoresearchInput {
   direction?: "lower" | "higher";
   requireCommits?: boolean;
   worktreeDirty?: string[];
+  initialCommit?: string;
 }
 
 /** One individual evidence check in an {@link AutoresearchVerdict}. */
@@ -147,6 +148,18 @@ export function evaluateAutoresearchEvidence(input: EvaluateAutoresearchInput): 
     improved,
     `bestMetric=${describe(best)} must be strictly ${direction === "lower" ? "less" : "greater"} than baselineMetric=${describe(baseline)} (${direction} is better)`,
   );
+
+  if (input.initialCommit !== undefined && typeof summary.baselineCommit === "string") {
+    const declared = summary.baselineCommit;
+    const matches = declared.toLowerCase() === input.initialCommit.toLowerCase();
+    add(
+      "baselineCommit",
+      matches,
+      matches
+        ? `baselineCommit=${declared}`
+        : `summary.baselineCommit=${describe(declared)} does not match repository root ${input.initialCommit}`,
+    );
+  }
 
   const shouldCheckCommits =
     input.commits !== undefined || input.requireCommits === true || improved;

@@ -34,11 +34,11 @@ import { verifyGeneratedImage } from "../src/image/index.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
+  gitWorktreeStatus,
   initialCommitOf,
   parseAutoresearchSummary,
   type AutoresearchCommit,
 } from "../src/autoresearch/index.ts";
-import { gitWorktreeStatus } from "../src/autoresearch/verify.ts";
 import type { FixtureTmuxVersion } from "../src/tmux/index.ts";
 
 interface Check {
@@ -330,8 +330,10 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
   const summary = parseAutoresearchSummary(readFileSync(summaryPath, "utf8"));
   let commits: AutoresearchCommit[] | undefined;
   let worktreeDirty: string[] | undefined;
+  let initialCommit: string | undefined;
   if (repoDir !== undefined && existsSync(join(repoDir, ".git"))) {
-    commits = await gitCommitsInRange(repoDir, initialCommitOf(repoDir));
+    initialCommit = initialCommitOf(repoDir);
+    commits = await gitCommitsInRange(repoDir, initialCommit);
     worktreeDirty = await gitWorktreeStatus(repoDir);
   }
   const direction = summary.direction === "higher" ? "higher" : "lower";
@@ -339,6 +341,7 @@ async function autoresearchChecks(argv: string[]): Promise<void> {
     summary,
     commits,
     worktreeDirty,
+    initialCommit,
     direction,
     requireCommits: commits !== undefined,
   });

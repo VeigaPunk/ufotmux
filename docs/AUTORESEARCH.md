@@ -116,6 +116,9 @@ Every check must pass for `ok: true`:
   e.g. offline `--commits-from`, live loops, and `verify-all`): the worktree
   must have no modified, staged, renamed or untracked paths
   (`git status --porcelain=v1 -z --untracked-files=all`).
+- `baselineCommit` (checked when repository evidence is available and
+  `summary.baselineCommit` is present): it must match the repository root commit,
+  so amending or replacing the baseline history fails closed.
 
 `summary.json` fields checked by the grader: `outcome`, `ompExitCode`,
 `promptStatus`, `promptCompleted`, `guardFailedEver`, `auditFailedEver`,

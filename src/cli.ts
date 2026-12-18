@@ -24,10 +24,10 @@ import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
   initialCommitOf,
+  gitWorktreeStatus,
   parseAutoresearchSummary,
   runAutoresearchLoop,
 } from "./autoresearch/index.ts";
-import { gitWorktreeStatus } from "./autoresearch/verify.ts";
 
 export interface CliIO {
   stdout: (text: string) => void;
@@ -302,14 +302,16 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
     const direction =
       explicitDirection ?? (summary.direction === "higher" ? "higher" : "lower");
     const commitsFrom = parsed.flags["commits-from"];
+    const repoInitial = commitsFrom !== undefined ? initialCommitOf(commitsFrom) : undefined;
     const commits = commitsFrom !== undefined
-      ? await gitCommitsInRange(commitsFrom, parsed.flags.from ?? initialCommitOf(commitsFrom))
+      ? await gitCommitsInRange(commitsFrom, parsed.flags.from ?? repoInitial!)
       : undefined;
     const worktreeDirty = commitsFrom !== undefined ? await gitWorktreeStatus(commitsFrom) : undefined;
     const verdict = evaluateAutoresearchEvidence({
       summary,
       commits,
       worktreeDirty,
+      initialCommit: repoInitial,
       direction,
       requireCommits: parsed.booleans.has("require-commits") || commits !== undefined,
     });
