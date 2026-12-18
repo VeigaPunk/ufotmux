@@ -12,6 +12,7 @@ import { deepEqual, fmt, isPlainObject, sha256Hex } from "./util.ts";
 export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-flare";
 
 const ISO_UTC_SECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const MAX_SIDECAR_DURATION_MS = 300_000;
 
 /** Expected provenance fields a sidecar is checked against. */
 export interface SidecarExpected {
@@ -75,6 +76,12 @@ export async function verifySidecar(input: VerifySidecarInput): Promise<SidecarV
   }
 
   const doc = parsed;
+  const trailingNewline = raw.endsWith("\n");
+  push(
+    "sidecar.trailing_newline",
+    trailingNewline,
+    trailingNewline ? "ends with newline" : "missing trailing newline",
+  );
   const request = isPlainObject(doc.request) ? doc.request : undefined;
   const output = isPlainObject(doc.output) ? doc.output : undefined;
 
@@ -120,6 +127,48 @@ export async function verifySidecar(input: VerifySidecarInput): Promise<SidecarV
     request?.duration_seconds === null,
     `expected null, got ${fmt(request?.duration_seconds)}`,
   );
+  push(
+    "sidecar.request.negative_prompt",
+    request?.negative_prompt === null,
+    `expected null, got ${fmt(request?.negative_prompt)}`,
+  );
+  push("sidecar.request.width", request?.width === null, `expected null, got ${fmt(request?.width)}`);
+  push("sidecar.request.height", request?.height === null, `expected null, got ${fmt(request?.height)}`);
+  if (request?.aspect_ratio !== undefined) {
+    push(
+      "sidecar.request.aspect_ratio",
+      request.aspect_ratio === "1:1",
+      `expected "1:1", got ${fmt(request.aspect_ratio)}`,
+    );
+  }
+  if (request?.resolution !== undefined) {
+    push(
+      "sidecar.request.resolution",
+      request.resolution === "1K",
+      `expected "1K", got ${fmt(request.resolution)}`,
+    );
+  }
+  if (request?.quality !== undefined) {
+    push(
+      "sidecar.request.quality",
+      request.quality === "low",
+      `expected "low", got ${fmt(request.quality)}`,
+    );
+  }
+  if (request?.output_format !== undefined) {
+    push(
+      "sidecar.request.output_format",
+      request.output_format === "png",
+      `expected "png", got ${fmt(request.output_format)}`,
+    );
+  }
+  if (request?.parameters !== undefined) {
+    push(
+      "sidecar.request.parameters",
+      isPlainObject(request.parameters),
+      `expected plain object, got ${fmt(request.parameters)}`,
+    );
+  }
 
   const taskId = doc.provider_task_id;
   const taskIdOk = typeof taskId === "string" && /^mit_[a-z0-9]+$/i.test(taskId);
@@ -138,12 +187,19 @@ export async function verifySidecar(input: VerifySidecarInput): Promise<SidecarV
       ? `sidecar=${fmt(output?.sha256)} actual=${actualSha}`
       : `sidecar=${fmt(output?.sha256)} actual unavailable: ${pngProblem}`,
   );
+  const sidecarBytes = output?.bytes;
+  const sidecarBytesOk =
+    typeof sidecarBytes === "number" &&
+    Number.isInteger(sidecarBytes) &&
+    sidecarBytes > 0 &&
+    actualSize !== undefined &&
+    sidecarBytes === actualSize;
   push(
     "sidecar.output.bytes",
-    actualSize !== undefined && output?.bytes === actualSize,
+    sidecarBytesOk,
     actualSize !== undefined
-      ? `sidecar=${fmt(output?.bytes)} actual=${actualSize}`
-      : `sidecar=${fmt(output?.bytes)} actual unavailable: ${pngProblem}`,
+      ? `expected positive integer equal to actual=${actualSize}, got ${fmt(sidecarBytes)}`
+      : `expected positive integer equal to actual, sidecar=${fmt(sidecarBytes)} actual unavailable: ${pngProblem}`,
   );
   push(
     "sidecar.output.width",
@@ -197,14 +253,24 @@ export async function verifySidecar(input: VerifySidecarInput): Promise<SidecarV
     `expected YYYY-MM-DDTHH:MM:SSZ, got ${fmt(finishedAt)}`,
   );
   let orderOk = false;
+  let durationBoundOk = false;
+  let durationDetail = `cannot compare: started_at ${fmt(startedAt)} finished_at ${fmt(finishedAt)}`;
   if (startedOk && finishedOk) {
-    orderOk = Date.parse(finishedAt) >= Date.parse(startedAt);
+    const startedMs = Date.parse(startedAt);
+    const finishedMs = Date.parse(finishedAt);
+    const durationMs = finishedMs - startedMs;
+    orderOk = finishedMs >= startedMs;
+    durationBoundOk = orderOk && durationMs <= MAX_SIDECAR_DURATION_MS;
+    durationDetail = `duration=${durationMs}ms max=${MAX_SIDECAR_DURATION_MS}ms (finished_at ${fmt(finishedAt)} >= started_at ${fmt(startedAt)})`;
   }
   push(
     "sidecar.timestamps_order",
     orderOk,
-    `finished_at ${fmt(finishedAt)} >= started_at ${fmt(startedAt)}`,
+    startedOk && finishedOk
+      ? `finished_at ${fmt(finishedAt)} >= started_at ${fmt(startedAt)}`
+      : `cannot compare: started_at ${fmt(startedAt)} finished_at ${fmt(finishedAt)}`,
   );
+  push("sidecar.duration_bound", durationBoundOk, durationDetail);
 
   return done();
 }

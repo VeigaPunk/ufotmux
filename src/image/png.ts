@@ -33,6 +33,7 @@ export function errorDetail(error: unknown, png?: PngModule): string {
   }
   if (error instanceof Error) {
     if ("code" in error && typeof error.code === "string" && error.code !== "") {
+      if (error.message.startsWith(`${error.code}:`)) return error.message;
       return `${error.code}: ${error.message}`;
     }
     return error.message;
