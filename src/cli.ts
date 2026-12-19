@@ -4,6 +4,11 @@
  */
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import packageMetadata from "../package.json" with { type: "json" };
+import type * as AutoresearchRunModule from "./autoresearch/run.ts";
+import type * as BridgeModule from "./bridge/index.ts";
+import type * as SpatialActionsModule from "./spatial/actions.ts";
+import type * as SpatialModule from "./spatial/index.ts";
 import type {
   InstallResult,
   SpatialActionTarget,
@@ -21,21 +26,8 @@ import {
   readFixtureRaw,
   type FixtureTmuxVersion,
 } from "./tmux/index.ts";
-import { emitThemeLines, lightbarRgb, themeFromColor, themeFromImage } from "./theme/index.ts";
 import { applyConfigToServer, renderConfig } from "./bootstrap/index.ts";
-import { snapshotFromFixture } from "./spatial/index.ts";
-import { actionsForSnapshot, formatTmuxArgv } from "./spatial/actions.ts";
 import { emitOmegaGConfig } from "./omegag/index.ts";
-import { verifyGeneratedImage } from "./image/index.ts";
-import { runBridgeProbe } from "./bridge/index.ts";
-import {
-  evaluateAutoresearchEvidence,
-  gitCommitsInRange,
-  initialCommitOf,
-  gitWorktreeStatus,
-  parseAutoresearchSummary,
-  runAutoresearchLoop,
-} from "./autoresearch/index.ts";
 
 export interface CliIO {
   stdout: (text: string) => void;
@@ -60,6 +52,20 @@ interface ParseArgsOptions {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Load host-only modules selected at runtime. Literal static imports would make
+ * their unavailable private siblings break `--help` and would pull them into public builds.
+ */
+async function importExtended<T>(specifier: string, capability: string): Promise<T> {
+  try {
+    return (await import(specifier)) as T;
+  } catch (error) {
+    throw new Error(
+      `${capability} is an extended host-only capability and is not included in the public standalone bundle; use a full source checkout with its explicitly configured siblings (${errorMessage(error)})`,
+    );
+  }
 }
 
 class UsageError extends Error {}
@@ -246,6 +252,8 @@ async function loadCapabilitiesFromFlags(flags: Record<string, string>): Promise
 }
 
 async function resolveTheme(flags: Record<string, string>, positionals: string[]) {
+  // Lazy loading is part of the public boundary: --help/probe never initialize optional slices.
+  const { themeFromColor, themeFromImage } = await import("./theme/index.ts");
   const x = optionalIntegerFlag(flags, "x", 0);
   const y = optionalIntegerFlag(flags, "y", 0);
   const image = flags.image;
@@ -307,6 +315,7 @@ async function commandTheme(argv: string[], io: CliIO): Promise<number> {
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
   let emitted: ThemeEmitResult | undefined;
   if (parsed.booleans.has("emit")) {
+    const { emitThemeLines } = await import("./theme/index.ts");
     const { caps } = await loadCapabilitiesFromFlags(parsed.flags);
     emitted = emitThemeLines(theme, caps);
   }
@@ -347,6 +356,7 @@ async function commandBootstrap(argv: string[], io: CliIO): Promise<number> {
     throw new UsageError(`--socket must match [A-Za-z0-9_-]+, got ${JSON.stringify(socketFlag)}`);
   }
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
+  const { emitThemeLines } = await import("./theme/index.ts");
   const { caps, cleaned } = await loadCapabilitiesFromFlags(parsed.flags);
   const optionResult = gateOptionLines(caps, { cursorStyle: "block", cursorColour: theme.roles.accent.hex6 });
   const themeResult = emitThemeLines(theme, caps);
@@ -412,6 +422,11 @@ async function commandSpatial(argv: string[], io: CliIO): Promise<number> {
   if (fixture === undefined) throw new UsageError("--fixture <hex-file> is required");
   assertReadableFile("--fixture", fixture);
   if (parsed.flags.calibration !== undefined) assertReadableFile("--calibration", parsed.flags.calibration);
+  const { snapshotFromFixture } = await importExtended<typeof SpatialModule>("./spatial/index.ts", "spatial decode");
+  const { actionsForSnapshot, formatTmuxArgv } = await importExtended<typeof SpatialActionsModule>(
+    "./spatial/actions.ts",
+    "spatial actions",
+  );
   const snapshot: SpatialSnapshot = await snapshotFromFixture(fixture, {
     windowMs,
     calibrationPath: parsed.flags.calibration,
@@ -444,6 +459,7 @@ async function commandOmegaG(argv: string[], io: CliIO): Promise<number> {
   );
   const profiles = optionalIntegerFlag(parsed.flags, "profiles", 1, 5);
   const theme = await resolveTheme(parsed.flags, parsed.positionals);
+  const { lightbarRgb } = await import("./theme/index.ts");
   const result = emitOmegaGConfig({
     session: parsed.flags.session,
     window: parsed.flags.window,
@@ -469,6 +485,7 @@ async function commandOmegaG(argv: string[], io: CliIO): Promise<number> {
 
 async function commandBridge(argv: string[], io: CliIO): Promise<number> {
   const parsed = parseArgs(argv, ["tmux-bin", "tmpdir", "socket", "out", "node-bin"], ["json"]);
+  const { runBridgeProbe } = await importExtended<typeof BridgeModule>("./bridge/index.ts", "bridge probing");
   const result = await runBridgeProbe({
     tmuxBin: parsed.flags["tmux-bin"],
     tmpdir: parsed.flags.tmpdir,
@@ -506,6 +523,7 @@ async function commandVerifyImage(argv: string[], io: CliIO): Promise<number> {
   const width = optionalIntegerFlag(parsed.flags, "width", 1);
   const height = optionalIntegerFlag(parsed.flags, "height", 1);
   assertPngFile(pngPath);
+  const { verifyGeneratedImage } = await import("./image/index.ts");
   const result = await verifyGeneratedImage({
     pngPath,
     sidecarPath: parsed.flags.sidecar,
@@ -549,6 +567,13 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
 
   const summaryPath = parsed.flags.summary;
   if (summaryPath !== undefined) {
+    const {
+      evaluateAutoresearchEvidence,
+      gitCommitsInRange,
+      initialCommitOf,
+      gitWorktreeStatus,
+      parseAutoresearchSummary,
+    } = await import("./autoresearch/verify.ts");
     let summaryText: string;
     try {
       summaryText = readFileSync(summaryPath, "utf8");
@@ -601,6 +626,10 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
   }
   const dir = parsed.flags.dir;
   if (dir === undefined || dir.trim() === "") throw new UsageError("live mode requires --dir <absent or empty dir>");
+  const { runAutoresearchLoop } = await importExtended<typeof AutoresearchRunModule>(
+    "./autoresearch/run.ts",
+    "live autoresearch",
+  );
   const run = await runAutoresearchLoop({
     kind: kindFlag,
     repoDir: dir,
@@ -635,6 +664,7 @@ async function commandVerifyAutoresearch(argv: string[], io: CliIO): Promise<num
 
 const USAGE = `Usage: bettermux <command> [options]
        bettermux <command> --help
+       bettermux --version
 
 Commands:
   probe    (--fixture <3.4|3.7|3.8> | --tmux-bin <path>) [--temp-dir DIR] [--json]
@@ -681,6 +711,10 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
   const [command, ...rest] = argv;
   if (command === undefined || command === "--help" || command === "-h") {
     io.stdout(USAGE);
+    return 0;
+  }
+  if (command === "--version" || command === "-v" || command === "version") {
+    io.stdout(packageMetadata.version);
     return 0;
   }
   try {

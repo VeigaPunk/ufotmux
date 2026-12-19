@@ -5,11 +5,11 @@
  *
  * Resolution order for a sibling repository `<name>`:
  *   1. explicit env override (see ENV_BY_SIBLING)
- *   2. `<this repo>/../<name>` (normal sibling checkout)
- *   3. `<main checkout>/../<name>` (when running from a linked worktree)
- *   4. `/home/vgpnk/Projects/<name>` (this host's Projects directory)
+ *   2. `<this repo>/../<name>` (an explicitly co-located checkout)
+ *
+ * There is deliberately no machine-specific fallback. Public-safe slices import
+ * their vendored dependencies directly; extended slices fail only when invoked.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -25,36 +25,14 @@ const ENV_BY_SIBLING: Record<string, string> = {
   opdomp: "RB_OPDOMP_DIR",
 };
 
-function mainCheckoutRoot(start: string): string {
-  try {
-    const common = execFileSync(
-      "git",
-      ["-C", start, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-    ).trim();
-    if (common !== "") return dirname(common);
-  } catch {
-    // not a git checkout — fall through
-  }
-  return start;
-}
-
-/** Absolute path to a sibling checkout (rosebutton, rosebuttonxxt, rosebutton-agent, omegag, opdomp). */
+/** Absolute path to an explicitly configured or co-located sibling checkout. */
 export function siblingDir(name: string, opts: { env?: string; start?: string } = {}): string {
   const envName = opts.env ?? ENV_BY_SIBLING[name];
   const fromEnv = envName !== undefined ? process.env[envName] : undefined;
   if (fromEnv !== undefined && fromEnv.trim() !== "") return resolve(fromEnv);
 
   const start = opts.start ?? REPO_ROOT;
-  const main = mainCheckoutRoot(start);
-  const candidates = [resolve(join(start, "..", name)), resolve(join(main, "..", name))];
-  if (!candidates.includes(resolve("/home/vgpnk/Projects", name))) {
-    candidates.push(resolve("/home/vgpnk/Projects", name));
-  }
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return candidates[0]!;
+  return resolve(join(start, "..", name));
 }
 
 /**
@@ -68,7 +46,14 @@ export async function loadModule<T = unknown>(absPath: string): Promise<T> {
 
 /** Import a module from a sibling checkout, e.g. loadSibling("rosebuttonxxt", "src/color/index.js"). */
 export async function loadSibling<T = unknown>(sibling: string, relPath: string): Promise<T> {
-  return loadModule<T>(join(siblingDir(sibling), relPath));
+  const modulePath = join(siblingDir(sibling), relPath);
+  if (!existsSync(modulePath)) {
+    const envName = ENV_BY_SIBLING[sibling] ?? `RB_${sibling.toUpperCase().replaceAll("-", "_")}_DIR`;
+    throw new Error(
+      `optional ${sibling} integration is unavailable: set ${envName} to a checkout containing ${relPath} (looked for ${modulePath})`,
+    );
+  }
+  return loadModule<T>(modulePath);
 }
 
 /** Path to a committed fixture file under src/fixtures. */
