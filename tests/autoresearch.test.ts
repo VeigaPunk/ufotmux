@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { AutoresearchSummary, AutoresearchVerdict } from "../src/contracts.ts";
 import {
@@ -24,7 +25,7 @@ const WORKTREE_OUT_TMP = TEST_SCRATCH
   : join(WORKTREE_ROOT, "out", "test-tmp");
 const LANE_SCRATCH_TMP = TEST_SCRATCH
   ? join(TEST_SCRATCH, "autoresearch-lane")
-  : join(WORKTREE_ROOT, "out", "autoresearch-lane");
+  : join(tmpdir(), "ufotmux-autoresearch-lane");
 const CLI_SCRIPT = join(WORKTREE_ROOT, "scripts", "verify-autoresearch.ts");
 
 const createdDirs: string[] = [];
