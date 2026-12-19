@@ -492,35 +492,6 @@ export function emitOmegaGConfig(options: OmegaGConfigOptions = {}): OmegaGConfi
     }
   }
 
-  for (const control of OMEGAG_BUTTON_CONTROLS) {
-    const longKey = `${control}_long`;
-    let long = buttons[longKey]!;
-    if (long === "") continue;
-    const base = buttons[control]!;
-    if (base !== "") {
-      const baseValidation = validateOmegaGAction(base);
-      if (baseValidation.kind === "hold" || baseValidation.kind === "repeat") {
-        warnings.push(
-          `button "${longKey}" ignored: base "${control}" is a ${baseValidation.kind}: mapping`,
-        );
-        buttons[longKey] = "";
-        long = "";
-      }
-    }
-    if (long === "") continue;
-    const longValidation = validateOmegaGAction(long);
-    if (
-      longValidation.kind === "hold" ||
-      longValidation.kind === "repeat" ||
-      longValidation.kind === "profile"
-    ) {
-      warnings.push(
-        `button "${longKey}" ignored: ${longValidation.kind}: mappings cannot be used for long press`,
-      );
-      buttons[longKey] = "";
-    }
-  }
-
   const lines: string[] = [];
   lines.push(`profiles = ${profiles}`);
   lines.push(`long_press_ms = ${longPressMs}`);

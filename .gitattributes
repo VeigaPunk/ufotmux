@@ -1,0 +1,13 @@
+# Keep internal reconnaissance and host-only orchestration out of source exports.
+agents/ export-ignore
+config/ export-ignore
+docs/recon/ export-ignore
+docs/showcase-recon/ export-ignore
+out/ export-ignore
+scripts/reproduce-showcase.sh export-ignore
+scripts/showcase/build-demo.py export-ignore
+scripts/showcase/launch-wall.sh export-ignore
+scripts/showcase-ytchan-edit.py export-ignore
+scripts/verify-ytchan-publish.ts export-ignore
+scripts/verify-wall.ts export-ignore
+scripts/verify-ytchan-edit.ts export-ignore

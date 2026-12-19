@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { AutoresearchSummary, AutoresearchVerdict } from "../src/contracts.ts";
 import {
@@ -24,7 +25,7 @@ const WORKTREE_OUT_TMP = TEST_SCRATCH
   : join(WORKTREE_ROOT, "out", "test-tmp");
 const LANE_SCRATCH_TMP = TEST_SCRATCH
   ? join(TEST_SCRATCH, "autoresearch-lane")
-  : "/fast/scratch/ufotmux/leads/autoresearch/test-tmp";
+  : join(tmpdir(), "ufotmux-autoresearch-lane");
 const CLI_SCRIPT = join(WORKTREE_ROOT, "scripts", "verify-autoresearch.ts");
 
 const createdDirs: string[] = [];
@@ -467,7 +468,7 @@ describe("runAutoresearchLoop", () => {
   });
 
   test("rejects paths inside the bettermux checkout and under /tmp", async () => {
-    const inCheckout = "/home/vgpnk/Projects/ufotmux/.autoresearch-validation-only";
+    const inCheckout = join(WORKTREE_ROOT, ".autoresearch-validation-only");
     const checkoutResult = await runAutoresearchLoop({ kind: "colour", repoDir: inCheckout });
     expect(checkoutResult.ok).toBe(false);
     expect(checkoutResult.exitCode).toBe(2);

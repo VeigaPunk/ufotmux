@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "kind": "image",
+  "role": "cover",
+  "platform": null,
+  "provider": "amr",
+  "model": "gpt-image-2.6-flare",
+  "request": {
+    "prompt": "solid red",
+    "negative_prompt": null,
+    "width": null,
+    "height": null,
+    "duration_seconds": null,
+    "seed": null,
+    "references": [],
+    "aspect_ratio": "1:1",
+    "resolution": "1K",
+    "quality": "low",
+    "output_format": "png",
+    "parameters": {
+      "complexity": "low",
+      "n": 1
+    }
+  },
+  "provider_task_id": "mit_demo",
+  "output": {
+    "name": "red8.png",
+    "sha256": "7ab7e9deb6ae8e9d884a2cb18cf8f68ba04f498877ade5f134373cb8dd1110a2",
+    "bytes": 75,
+    "width": 8,
+    "height": 8,
+    "duration_seconds": null,
+    "postprocess": []
+  },
+  "synthetic": true,
+  "started_at": "2026-12-19T00:00:00Z",
+  "finished_at": "2026-12-19T00:00:01Z",
+  "evidence": "empirically_tested",
+  "opdomp": {
+    "tool": "opdomp_image",
+    "transport": "native"
+  }
+}

@@ -1,18 +1,20 @@
 /**
  * Theme core hardening tests: RGBA8 input validation, non-collapsed muted
- * contrast on dark bases, pinned bright-base derivation, and apple.png parity.
+ * contrast on dark bases, pinned bright-base derivation, and synthetic PNG
+ * image-derived theme parity.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   contrastRatio,
+  encodePng,
   themeColorFromRgba8,
   themeColorFromText,
   themeFromColor,
   themeFromImage,
 } from "../src/theme/index.ts";
-
-const APPLE_PNG = "/home/vgpnk/Projects/rosebutton-agent/eval/fixtures/apple.png";
 
 const HARDENING_INPUTS = [
   "#1e90ff",
@@ -135,18 +137,32 @@ describe("theme derivation hardening", () => {
     expect(model.contrast).toEqual({ fgOnBg: "7.12:1", accentOnBg: "4.43:1" });
   });
 
-  test("themeFromImage apple.png centre base is #c70904 with muted distinct from bg", () => {
-    if (!existsSync(APPLE_PNG)) return;
-    const centred = themeFromImage(APPLE_PNG);
-    expect(centred.source).toBe(`image:${APPLE_PNG}`);
-    expect(centred.base.hex6).toBe("#c70904");
-    expect(centred.roles.bg.hex6).toBe("#c70904");
-    expect(centred.roles.muted.hex6).not.toBe(centred.roles.bg.hex6);
-    expect(contrastRatio(centred.roles.muted.rgb, centred.roles.bg.rgb)).toBeGreaterThanOrEqual(1.9);
+  test("themeFromImage synthetic #c70904 PNG centre base is #c70904 with muted distinct from bg", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bettermux-theme-core-"));
+    const pngPath = join(dir, "synthetic-c70904.png");
+    try {
+      const rgba = Buffer.alloc(64 * 64 * 4);
+      for (let offset = 0; offset < rgba.length; offset += 4) {
+        rgba[offset] = 199;
+        rgba[offset + 1] = 9;
+        rgba[offset + 2] = 4;
+        rgba[offset + 3] = 255;
+      }
+      writeFileSync(pngPath, encodePng({ width: 64, height: 64, rgba }));
 
-    const explicit = themeFromImage(APPLE_PNG, { x: 512, y: 512 });
-    expect(explicit.source).toBe(`${APPLE_PNG}@512,512`);
-    expect(explicit.base.hex6).toBe("#c70904");
-    expect(explicit.roles.muted.hex6).not.toBe(explicit.roles.bg.hex6);
+      const centred = themeFromImage(pngPath);
+      expect(centred.source).toBe(`image:${pngPath}`);
+      expect(centred.base.hex6).toBe("#c70904");
+      expect(centred.roles.bg.hex6).toBe("#c70904");
+      expect(centred.roles.muted.hex6).not.toBe(centred.roles.bg.hex6);
+      expect(contrastRatio(centred.roles.muted.rgb, centred.roles.bg.rgb)).toBeGreaterThanOrEqual(1.9);
+
+      const explicit = themeFromImage(pngPath, { x: 32, y: 32 });
+      expect(explicit.source).toBe(`${pngPath}@32,32`);
+      expect(explicit.base.hex6).toBe("#c70904");
+      expect(explicit.roles.muted.hex6).not.toBe(explicit.roles.bg.hex6);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

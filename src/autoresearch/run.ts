@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { AutoresearchSummary, AutoresearchVerdict } from "../contracts.ts";
-import { siblingDir } from "../paths.ts";
+import { REPO_ROOT, siblingDir } from "../paths.ts";
 import {
   evaluateAutoresearchEvidence,
   gitCommitsInRange,
@@ -68,7 +68,7 @@ export interface RunAutoresearchResult {
   stderr: string;
 }
 
-const MAIN_CHECKOUT = resolve("/home/vgpnk/Projects/ufotmux");
+const MAIN_CHECKOUT = REPO_ROOT;
 const MAKE_REPO_TIMEOUT_MS = 180_000;
 const DRIVE_SHUTDOWN_GRACE_SECONDS = 60;
 

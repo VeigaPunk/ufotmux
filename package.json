@@ -1,13 +1,62 @@
 {
   "name": "ufotmux",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "description": "bettermux — tmux capability gating (3.4 vs 3.7 cursor support), rosebutton/rosebuttonxxt parsing bootstrap, DualSense spatial actions, and omegag-compatible config emission",
+  "description": "bettermux — standalone tmux capability probing and gated bootstrap, colour themes and PNG tools, and omegaG-compatible configuration",
+  "license": "MIT",
+  "author": "VeigaPunk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VeigaPunk/ufotmux.git"
+  },
+  "homepage": "https://github.com/VeigaPunk/ufotmux#readme",
+  "bugs": {
+    "url": "https://github.com/VeigaPunk/ufotmux/issues"
+  },
+  "keywords": [
+    "tmux",
+    "terminal",
+    "theme",
+    "omegag",
+    "png"
+  ],
+  "bin": {
+    "bettermux": "bin/bettermux.ts"
+  },
+  "files": [
+    "bin/",
+    "src/assemble.ts",
+    "src/cli.ts",
+    "src/contracts.ts",
+    "src/paths.ts",
+    "src/bootstrap/",
+    "src/fixtures/tmux/",
+    "src/image/",
+    "src/omegag/",
+    "src/theme/",
+    "src/tmux/",
+    "src/autoresearch/verify.ts",
+    "vendor/rosebuttonxxt/",
+    "demos/",
+    "docs/SHOWCASE.md",
+    "scripts/release/",
+    "scripts/showcase/interactive-demo.ts",
+    "scripts/verify-standalone.ts",
+    "scripts/verify-standalone.sh",
+    "release-notes/v0.1.0.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "tsconfig.json"
+  ],
   "scripts": {
     "test": "bun test",
     "cli": "bun bin/bettermux.ts",
+    "demo": "bun demos/verify-demos.ts",
+    "showcase": "bun scripts/showcase/interactive-demo.ts",
     "verify": "bun scripts/verify-all.ts",
+    "verify:standalone": "bun scripts/verify-standalone.ts",
+    "build:release": "bun scripts/release/build-assets.ts",
     "verify:wall": "bun scripts/verify-wall.ts",
     "verify:theme": "bun scripts/verify-theme.ts",
     "verify:color": "node scripts/verify-color-parity.ts && bun scripts/verify-color-parity.ts",
@@ -16,6 +65,6 @@
     "showcase:check": "bun test tests/evidence.test.ts && bun scripts/verify-evidence.ts"
   },
   "engines": {
-    "node": ">=24"
+    "bun": ">=1.4"
   }
 }

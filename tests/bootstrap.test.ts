@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TMUX_FACET_NAMES } from "../src/contracts.ts";
 import type { BindingPlan, BindingSummary, DictionarySummary, TmuxCapabilities } from "../src/contracts.ts";
@@ -32,21 +33,41 @@ function prefixLineToken(line: string): string {
   return line.slice(start, end);
 }
 
-const SCRATCH_ROOT = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux/leads/bootstrap/tmp";
+function envBin(name: string): string {
+  const value = process.env[name]?.trim() ?? "";
+  return value !== "" && existsSync(value) ? value : "";
+}
+
+const LIVE_BIN_ENV: Record<"3.4" | "3.7", string> = {
+  "3.4": "BETTERMUX_TMUX_34_BIN",
+  "3.7": "BETTERMUX_TMUX_37_BIN",
+};
 const LIVE_BINS = [
   {
     version: "3.4",
     major: 3,
     minor: 4,
-    path: "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux",
+    path: envBin(LIVE_BIN_ENV["3.4"]),
   },
   {
     version: "3.7",
     major: 3,
     minor: 7,
-    path: "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux",
+    path: envBin(LIVE_BIN_ENV["3.7"]),
   },
-].filter((entry) => existsSync(entry.path));
+].filter((entry) => entry.path !== "");
+
+function testTempBase(): string {
+  const configured = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+  if (configured !== undefined && configured !== "") return configured;
+  return process.env.TMPDIR?.trim() || tmpdir();
+}
+
+function makeTempDir(prefix: string): string {
+  const base = testTempBase();
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(join(base, prefix));
+}
 
 const ENTRY_CANDIDATES = [
   "b",
@@ -114,11 +135,10 @@ async function withScratch<T>(
   label: string,
   fn: (ctx: { tmpdir: string; uid: number; tmuxDir: string; socket: string; socketFile: string }) => Promise<T>,
 ): Promise<T> {
-  mkdirSync(SCRATCH_ROOT, { recursive: true });
-  const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `${label}-`));
+  const tmpdir = makeTempDir(`${label}-`);
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   const tmuxDir = join(tmpdir, `tmux-${uid}`);
-  const socket = `bm-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const socket = `bm-${process.pid.toString(36)}${randomBytes(2).toString("hex")}`;
   try {
     return await fn({ tmpdir, uid, tmuxDir, socket, socketFile: join(tmuxDir, socket) });
   } finally {
@@ -601,8 +621,7 @@ describe("renderConfig", () => {
 
 describe("applyConfigToServer validation", () => {
   test("rejects invalid socket, relative tmpdir, over-long socket path, and missing bin", async () => {
-    mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, "invalid-"));
+    const tmpdir = makeTempDir("invalid-");
     try {
       const badSocket = await applyConfigToServer({
         bin: "tmux",
@@ -647,8 +666,7 @@ describe("applyConfigToServer validation", () => {
   });
 
   test("rejects a pre-existing socket without touching it", async () => {
-    mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, "occupied-"));
+    const tmpdir = makeTempDir("occupied-");
     const socket = "bmoccupied";
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
@@ -671,14 +689,19 @@ describe("applyConfigToServer validation", () => {
   });
 });
 
-if (LIVE_BINS.length === 0) {
-  test.skip("applyConfigToServer live tmux 3.4/3.7", () => {});
+const configuredLiveVersions = new Set(LIVE_BINS.map((entry) => entry.version));
+for (const missing of ["3.4", "3.7"] as const) {
+  if (!configuredLiveVersions.has(missing)) {
+    test.skip(
+      `applyConfigToServer live tmux ${missing} (set ${LIVE_BIN_ENV[missing]} to enable)`,
+      () => {},
+    );
+  }
 }
 
 for (const entry of LIVE_BINS) {
   test(`applyConfigToServer applies and verifies config on tmux ${entry.version}`, async () => {
-    mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `l${entry.version.replace(".", "")}-`));
+    const tmpdir = makeTempDir(`l${entry.version.replace(".", "")}-`);
     const socket = `b${entry.version.replace(".", "")}-${process.pid}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
@@ -732,8 +755,7 @@ for (const entry of LIVE_BINS) {
   });
 
   test(`applyConfigToServer reports invalid config on tmux ${entry.version}`, async () => {
-    mkdirSync(SCRATCH_ROOT, { recursive: true });
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `x${entry.version.replace(".", "")}-`));
+    const tmpdir = makeTempDir(`x${entry.version.replace(".", "")}-`);
     const socket = `x${entry.version.replace(".", "")}-${process.pid}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
@@ -893,9 +915,8 @@ for (const entry of LIVE_BINS) {
   });
 
   test(`applyConfigToServer rejects an unbound prefix entry on tmux ${entry.version}`, async () => {
-    mkdirSync(SCRATCH_ROOT, { recursive: true });
     const versionTag = entry.version.replace(".", "");
-    const tmpdir = mkdtempSync(join(SCRATCH_ROOT, `p${versionTag}-`));
+    const tmpdir = makeTempDir(`p${versionTag}-`);
     const socket = `bmp${versionTag}-${randomBytes(3).toString("hex")}`;
     const uid = typeof process.getuid === "function" ? process.getuid() : 0;
     const socketFile = join(tmpdir, `tmux-${uid}`, socket);
