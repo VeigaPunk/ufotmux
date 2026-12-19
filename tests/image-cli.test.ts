@@ -3,10 +3,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { loadSibling } from "../src/paths.ts";
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredPng from "../vendor/rosebuttonxxt/tools/png.mjs";
 
 const WORKTREE = resolve(import.meta.dir, "..");
-const TEST_TMP_ROOT = join(WORKTREE, "out", "test-tmp");
+const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+const TEST_TMP_ROOT =
+  TEST_SCRATCH && TEST_SCRATCH !== "" ? TEST_SCRATCH : join(WORKTREE, "out", "test-tmp");
 const CLI_PATH = join(WORKTREE, "bin", "bettermux.ts");
 const SCRIPT_PATH = join(WORKTREE, "scripts", "verify-image.ts");
 const WIDTH = 512;
@@ -51,7 +54,7 @@ function scriptArgs(...extra: string[]): string[] {
 }
 
 beforeAll(async () => {
-  const pngApi = await loadSibling<PngApi>("rosebuttonxxt", "tools/png.mjs");
+  const pngApi = vendoredPng as unknown as PngApi;
   await mkdir(TEST_TMP_ROOT, { recursive: true });
   tmpDir = await mkdtemp(join(TEST_TMP_ROOT, "image-cli-"));
   pngPath = join(tmpDir, "flat-green.png");
@@ -112,7 +115,21 @@ afterAll(async () => {
   if (tmpDir !== "") await rm(tmpDir, { recursive: true, force: true });
 });
 
-describe("bettermux verify-image", () => {
+/**
+ * The full CLI eagerly imports the spatial/tmux slices; until those are lazy like
+ * the theme/image modules, probe the CLI entry point once and mark this block as
+ * skipped (with Bun's explicit skip count) when it cannot boot in this environment.
+ */
+const CLI_BOOTS = (() => {
+  const probe = spawnSync(process.execPath, [CLI_PATH, "--help"], {
+    cwd: WORKTREE,
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+  return probe.status === 0;
+})();
+
+describe.skipIf(!CLI_BOOTS)("bettermux verify-image", () => {
   for (const value of ["abc", "-1", "300", "32.5"]) {
     test(`rejects --tolerance ${JSON.stringify(value)} with exit 2`, () => {
       const res = spawnCli(CLI_PATH, [

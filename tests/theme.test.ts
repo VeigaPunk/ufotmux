@@ -4,7 +4,6 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
-  existsSync,
   mkdirSync,
   readFileSync,
   rmdirSync,
@@ -42,13 +41,13 @@ import {
   tmuxStyleToken,
 } from "../src/theme/index.ts";
 
-const APPLE_PNG = "/home/vgpnk/Projects/rosebutton-agent/eval/fixtures/apple.png";
 const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
 const tmpDir = join(
   TEST_SCRATCH && TEST_SCRATCH !== "" ? TEST_SCRATCH : join(REPO_ROOT, "out", "test-tmp"),
   `theme-${process.pid}`,
 );
 let solidPath = "";
+let syntheticRedPath = "";
 let palettePath = "";
 let interlacedPath = "";
 let invalidPath = "";
@@ -71,6 +70,12 @@ beforeAll(() => {
   writeFileSync(
     solidPath,
     encodePng({ width: 64, height: 64, rgba: solidRgba(64, 64, [51, 102, 153, 255]) }),
+  );
+
+  syntheticRedPath = join(tmpDir, "synthetic-c70904.png");
+  writeFileSync(
+    syntheticRedPath,
+    encodePng({ width: 64, height: 64, rgba: solidRgba(64, 64, [199, 9, 4, 255]) }),
   );
 
   // 4x4 palette image: A=4, B=2, C=1, D=3, E=3 (tie with D, lower hex), T=4 transparent.
@@ -341,11 +346,10 @@ describe("png helpers", () => {
     expect(coordsError.message).toMatch(new RegExp(`^PNG ${solidPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: ERR_PNG_COORDS: `));
   });
 
-  test("samples apple.png centre when the fixture is present", () => {
-    if (!existsSync(APPLE_PNG)) return;
-    const sample = samplePngPixel(APPLE_PNG, 512, 512);
-    expect(sample.width).toBe(1024);
-    expect(sample.height).toBe(1024);
+  test("samples a synthetic #c70904 PNG at its centre", () => {
+    const sample = samplePngPixel(syntheticRedPath, 32, 32);
+    expect(sample.width).toBe(64);
+    expect(sample.height).toBe(64);
     expect(sample.rgba).toEqual([199, 9, 4, 255]);
   });
 });

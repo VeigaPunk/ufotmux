@@ -1,20 +1,68 @@
 /**
  * Integration checks for the theme/emit axis: universal muted contrast floor,
- * exported version label helper and emitter skipped propagation into bootstrap.
+ * exported version label helper and emitter skipped propagation into bootstrap
+ * config rendering across the committed tmux 3.4/3.7/3.8 fixtures. Exercises
+ * the same pure emitter/config path the CLI bootstrap command composes, with
+ * no private sibling or subprocess dependency.
  */
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { join } from "node:path";
-import { REPO_ROOT } from "../src/paths.ts";
-import { contrastRatio, themeFromColor } from "../src/theme/index.ts";
-import { tmuxVersionLabel } from "../src/tmux/index.ts";
+import { extraOptionLines } from "../src/assemble.ts";
+import { renderConfig } from "../src/bootstrap/index.ts";
+import type { DictionarySummary } from "../src/contracts.ts";
+import { contrastRatio, emitThemeLines, themeFromColor } from "../src/theme/index.ts";
+import {
+  deriveCapabilities,
+  gateOptionLines,
+  readFixtureRaw,
+  tmuxVersionLabel,
+} from "../src/tmux/index.ts";
 
-function runCli(args: string[]) {
-  return spawnSync("/home/vgpnk/.local/bin/bun", [join(REPO_ROOT, "bin", "bettermux.ts"), ...args], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    timeout: 60000,
+type FixtureVersion = "3.4" | "3.7" | "3.8";
+
+/** Minimal dictionary summary; the theme/option gate reads none of its bindings. */
+function fixtureDictionary(version: FixtureVersion): DictionarySummary {
+  return {
+    version,
+    prefix: "C-b",
+    prefix2: null,
+    bindings: [],
+    tables: {},
+    bindingErrors: 0,
+    issueCount: 0,
+    hasMoveTable: false,
+  };
+}
+
+/** Mirror `commandBootstrap` in src/cli.ts: emit theme/options and render the config. */
+function assembleBootstrap(version: FixtureVersion): {
+  conf: string;
+  skipped: { name: string; reason: string }[];
+} {
+  const raw = readFixtureRaw(version);
+  const dictionary = fixtureDictionary(version);
+  const caps = deriveCapabilities(raw, dictionary);
+  const theme = themeFromColor("#1e90ff");
+  const optionResult = gateOptionLines(caps, {
+    cursorStyle: "block",
+    cursorColour: theme.roles.accent.hex6,
   });
+  const themeResult = emitThemeLines(theme, caps);
+  const emitterSkipped = new Map<string, { name: string; reason: string }>();
+  for (const entry of [...themeResult.skipped, ...optionResult.skipped]) {
+    if (!emitterSkipped.has(entry.name)) emitterSkipped.set(entry.name, entry);
+  }
+  const config = renderConfig({
+    capabilities: caps,
+    dictionary: caps.dictionary,
+    themeLines: themeResult.lines,
+    optionLines: extraOptionLines(optionResult.lines, themeResult.lines),
+    skipped: [...emitterSkipped.values()],
+  });
+  const skippedByName = new Map<string, { name: string; reason: string }>();
+  for (const entry of [...themeResult.skipped, ...optionResult.skipped, ...config.skipped]) {
+    if (!skippedByName.has(entry.name)) skippedByName.set(entry.name, entry);
+  }
+  return { conf: config.conf, skipped: [...skippedByName.values()] };
 }
 
 describe("theme integration hardening", () => {
@@ -54,8 +102,8 @@ describe("theme integration hardening", () => {
     expect(pinned.roles.fg.hex6).toBe("#78bcff");
   });
 
-  test("bootstrap --json surfaces emitter-skipped prompt options per tmux version", () => {
-    const cases: { version: "3.4" | "3.7" | "3.8"; skipped: string[]; forbidden: string[] }[] = [
+  test("bootstrap assembly surfaces emitter-skipped prompt options per tmux version", () => {
+    const cases: { version: FixtureVersion; skipped: string[]; forbidden: string[] }[] = [
       {
         version: "3.4",
         skipped: [
@@ -74,24 +122,17 @@ describe("theme integration hardening", () => {
       { version: "3.8", skipped: [], forbidden: [] },
     ];
     for (const { version, skipped, forbidden } of cases) {
-      const result = runCli(["bootstrap", "--fixture", version, "--color", "#1e90ff", "--json"]);
-      expect(result.status).toBe(0);
-      const payload = JSON.parse(result.stdout) as {
-        ok: boolean;
-        conf: string;
-        skipped: { name: string; reason: string }[];
-      };
-      expect(payload.ok).toBe(true);
-      expect(payload.skipped.map((entry) => entry.name)).toEqual(skipped);
+      const { conf, skipped: emittedSkipped } = assembleBootstrap(version);
+      expect(emittedSkipped.map((entry) => entry.name)).toEqual(skipped);
       for (const name of skipped) {
-        const entry = payload.skipped.find((candidate) => candidate.name === name);
+        const entry = emittedSkipped.find((candidate) => candidate.name === name);
         expect(entry?.reason.length).toBeGreaterThan(0);
       }
       for (const name of forbidden) {
-        expect(payload.conf).not.toContain(`set -g ${name}`);
+        expect(conf).not.toContain(`set -g ${name}`);
       }
-      expect(payload.conf).toContain("set -g status-style");
-      expect(payload.conf).toContain("bind-key -T prefix");
+      expect(conf).toContain("set -g status-style");
+      expect(conf).toContain("bind-key -T prefix");
     }
   });
 });

@@ -1,12 +1,13 @@
 /**
- * Color parity gates between src/theme and the sibling rosebuttonxxt colour core.
+ * Color parity gates between src/theme and the vendored rosebuttonxxt colour core.
  * Pure in-memory assertions (no test-side filesystem writes or tmux invocations): registry contract, 43-notation
  * formatting/parsing parity, guards, opaque alpha projection, tmux tokens, contrast truncation,
  * and capability-gated emitter contrast.
  */
 import { describe, expect, test } from "bun:test";
 import { TMUX_FACET_NAMES, type ThemeColor, type TmuxCapabilities } from "../src/contracts.ts";
-import { loadSibling } from "../src/paths.ts";
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredColorCore from "../vendor/rosebuttonxxt/src/color/index.js";
 import {
   contrastRatio, emitThemeLines, isValidTmuxColourToken, themeColorFromRgba8,
   themeColorFromText, themeFromColor, tmuxStyleToken,
@@ -17,7 +18,7 @@ interface CoreEntry { id: string; label: string; family: string; familyId: strin
 type CoreParse = { ok: true; color: unknown; notation: string } | { ok: false; error: { kind: string; message: string } };
 interface ColorCore { registry: readonly CoreEntry[]; parseColor(text: string): CoreParse; fromRgba8(r: number, g: number, b: number, a?: number): unknown; formatAll(color: unknown): CoreRow[] }
 
-const colorCore = await loadSibling<ColorCore>("rosebuttonxxt", "src/color/index.js");
+const colorCore = vendoredColorCore as unknown as ColorCore;
 const REBECCA: ThemeColor = { hex6: "#663399", rgb: [102, 51, 153], tmuxColour: "colour60", tmuxRgb: "fg=#663399" };
 const QUANTIZED_60: ThemeColor = { hex6: "#5f5f87", rgb: [95, 95, 135], tmuxColour: "colour60", tmuxRgb: "fg=#5f5f87" };
 const formatOnlyIds = ["xterm-256", "android-argb", "luminance", "contrast-black", "contrast-white", "nearest-name"];
