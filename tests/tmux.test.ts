@@ -1,5 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   TMUX_FACET_NAMES,
@@ -22,15 +23,15 @@ import { foldTmux34Chord } from "../src/tmux/dictionary";
 
 type FixtureVersion = "3.4" | "3.7" | "3.8";
 
-const BIN_34 = "/fast/scratch/ufotmux/tmux/inst-3.4/bin/tmux";
-const BIN_37 = "/fast/scratch/ufotmux/tmux/inst-3.7/bin/tmux";
-const HOST_TMUX = "/usr/bin/tmux";
-const SCRATCH_ROOT = process.env.BETTERMUX_TEST_TMPDIR ?? "/fast/scratch/ufotmux";
-const SCRATCH_TMP = join(SCRATCH_ROOT, `bmt-${process.pid}`);
+// Live probes are env-gated so the suite stays hermetic without host binaries.
+const BIN_34 = process.env.BETTERMUX_TMUX_34_BIN?.trim() ?? "";
+const BIN_37 = process.env.BETTERMUX_TMUX_37_BIN?.trim() ?? "";
+const HOST_TMUX =
+  process.env.BETTERMUX_TMUX_38_BIN?.trim() ?? process.env.BETTERMUX_TMUX_BIN?.trim() ?? "";
 
-afterAll(() => {
-  rmSync(SCRATCH_TMP, { recursive: true, force: true });
-});
+function hasBinary(path: string): boolean {
+  return path !== "" && existsSync(path);
+}
 
 const EXPECTED_FACETS: Record<FixtureVersion, Record<string, boolean>> = {
   "3.4": {
@@ -104,17 +105,16 @@ async function fixtureCapabilities(
   return { raw, dict, caps };
 }
 
+function testTempBase(): string {
+  const configured = process.env.BETTERMUX_TEST_TMPDIR?.trim();
+  if (configured !== undefined && configured !== "") return configured;
+  return process.env.TMPDIR?.trim() || tmpdir();
+}
+
 function liveTempDir(): string {
-  const configured = process.env.BETTERMUX_PROBE_TMPDIR?.trim() || process.env.BETTERMUX_TEST_TMPDIR?.trim();
-  const base = configured !== undefined && configured !== "" ? configured : SCRATCH_TMP;
-  try {
-    mkdirSync(base, { recursive: true });
-    return mkdtempSync(join(base, "r"));
-  } catch {
-    const fallback = join(process.cwd(), "out", "probe-tmp");
-    mkdirSync(fallback, { recursive: true });
-    return fallback;
-  }
+  const base = testTempBase();
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(join(base, "bmt-"));
 }
 
 function normalizeEnvSensitiveRaw(raw: TmuxProbeRaw): TmuxProbeRaw {
@@ -351,6 +351,8 @@ describe("dictionary", () => {
       expect(dict.bindingErrors).toBe(0);
       expect(dict.issueCount).toBe(0);
       expect(dict.hasMoveTable).toBe(expected.hasMoveTable);
+      expect(dict.bindings.filter((binding) => binding.repeat).length).toBe(17);
+      expect(dict.bindings.every((binding) => binding.canonicalKey !== null)).toBe(true);
     });
   }
 
@@ -396,6 +398,12 @@ describe("dictionary", () => {
     expect(partial.status).toBe("partial");
     expect(partial.table).toBe("prefix");
     expect(partial.command).toBeNull();
+
+    const prefix2Raw = { ...readFixtureRaw("3.8"), prefix: "None", prefix2: "C-x" };
+    const viaPrefix2 = await resolveKeySequence(prefix2Raw, ["C-x", "c"]);
+    expect(viaPrefix2.status).toBe("complete");
+    expect(viaPrefix2.table).toBe("prefix");
+    expect(viaPrefix2.command).toBe("new-window");
   });
 
   test("resolves exact prefix and move table sequences per version", async () => {
@@ -794,7 +802,7 @@ describe("live probe", () => {
     const root = liveTempDir();
     try {
       const tempDir = join(root, "x".repeat(60));
-      await expect(probeTmux(BIN_34, { tempDir })).rejects.toThrow(/90-byte limit/);
+      await expect(probeTmux(BIN_34 || "tmux", { tempDir })).rejects.toThrow(/90-byte limit/);
       expect(readdirSync(root)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -807,7 +815,7 @@ describe("live probe", () => {
     const previous = process.env.BETTERMUX_PROBE_TMPDIR;
     process.env.BETTERMUX_PROBE_TMPDIR = tempDir;
     try {
-      await expect(probeTmux(BIN_34)).rejects.toThrow(/90-byte limit/);
+      await expect(probeTmux(BIN_34 || "tmux")).rejects.toThrow(/90-byte limit/);
       expect(existsSync(tempDir)).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.BETTERMUX_PROBE_TMPDIR;
@@ -816,15 +824,10 @@ describe("live probe", () => {
     }
   });
 
-  test.skipIf(!existsSync(BIN_34))("removes a probe-created temp root after cleanup", async () => {
+  test.skipIf(!hasBinary(BIN_34))("removes a probe-created temp root after cleanup", async () => {
     const root = liveTempDir();
     const tempDir = join(root, "fresh");
-    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-    const previewTmpDir = join(tempDir, `tmux-${process.pid}-00`);
-    const socketPath = join(previewTmpDir, `tmux-${uid}`, `bm-${process.pid}-00`);
     try {
-      if (Buffer.byteLength(previewTmpDir) > 90 || Buffer.byteLength(socketPath) > 107) return;
-      rmSync(tempDir, { recursive: true, force: true });
       const { cleaned } = await probeTmux(BIN_34, { tempDir });
       expect(cleaned).toBe(true);
       expect(existsSync(tempDir)).toBe(false);
@@ -833,7 +836,7 @@ describe("live probe", () => {
     }
   });
 
-  test.skipIf(!existsSync(BIN_34))("tmux 3.4 isolated probe", async () => {
+  test.skipIf(!hasBinary(BIN_34))("tmux 3.4 isolated probe", async () => {
     const tempDir = liveTempDir();
     try {
       const before = readdirSync(tempDir);
@@ -863,7 +866,7 @@ describe("live probe", () => {
     }
   });
 
-  test.skipIf(!existsSync(BIN_37))("tmux 3.7 isolated probe", async () => {
+  test.skipIf(!hasBinary(BIN_37))("tmux 3.7 isolated probe", async () => {
     const tempDir = liveTempDir();
     try {
       const before = readdirSync(tempDir);
@@ -905,7 +908,7 @@ describe("live probe", () => {
     }
   });
 
-  test.skipIf(!existsSync(HOST_TMUX))("tmux 3.8 host isolated probe", async () => {
+  test.skipIf(!hasBinary(HOST_TMUX))("tmux 3.8 host isolated probe", async () => {
     const tempDir = liveTempDir();
     try {
       const before = readdirSync(tempDir);
