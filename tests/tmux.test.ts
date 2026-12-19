@@ -801,7 +801,7 @@ describe("live probe", () => {
   test("rejects a TMUX_TMPDIR path over the 90-byte limit", async () => {
     const root = liveTempDir();
     try {
-      const tempDir = join(root, "x".repeat(60));
+      const tempDir = join(root, "x".repeat(70));
       await expect(probeTmux(BIN_34 || "tmux", { tempDir })).rejects.toThrow(/90-byte limit/);
       expect(readdirSync(root)).toEqual([]);
     } finally {
@@ -811,7 +811,7 @@ describe("live probe", () => {
 
   test("does not silently override an over-long BETTERMUX_PROBE_TMPDIR", async () => {
     const root = liveTempDir();
-    const tempDir = join(root, "x".repeat(60));
+    const tempDir = join(root, "x".repeat(70));
     const previous = process.env.BETTERMUX_PROBE_TMPDIR;
     process.env.BETTERMUX_PROBE_TMPDIR = tempDir;
     try {

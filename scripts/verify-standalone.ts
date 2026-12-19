@@ -32,7 +32,11 @@ const PACKAGE_VERSION = String((JSON.parse(readFileSync(join(ROOT, "package.json
 const PACKAGE_DIR = `bettermux-${PACKAGE_VERSION}`;
 const OUTPUT = join(ROOT, "out", "release");
 mkdirSync(join(ROOT, "out"), { recursive: true });
-const WORK = mkdtempSync(join(ROOT, "out", "standalone-gate-"));
+// Keep the sandbox outside /home/vgpnk/Projects: bwrap hides that path, and a
+// cwd or extracted package underneath it would disappear before chdir.
+const WORK_ROOT = process.env.BETVERIFY_ROOT ?? "/fast/scratch";
+mkdirSync(WORK_ROOT, { recursive: true });
+const WORK = mkdtempSync(join(WORK_ROOT, "bmv-gate-"));
 const HOME = join(WORK, "home");
 const TMP = join(WORK, "tmp");
 const PROBE_TMP = process.env.BETVERIFY_TMPDIR ?? join(WORK, "probe");
