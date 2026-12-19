@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -748,28 +748,33 @@ describe("emitOmegaGConfig", () => {
     expect(validateOmegaGConfigObject(noPrefix)).toEqual({ ok: true, errors: [] });
   });
 
-  test("emitted prefixes are accepted by compiled omegag parse_combo when available", () => {
-    const prefixCheck = "/fast/scratch/ufotmux/instances/inst-09/l1/rust/prefix_check";
-    if (!existsSync(prefixCheck)) return;
-    const inputs = [
-      "C-Space", "C-b", "M-C-a", "C-M-b", "M-S-Left", "M-A", "M-&", "S-&", "M-{",
-      "C-[", "C-\\", "S-A", "M-C-b", "M-S-A", "M-!", "M-\"", "M-_", "S-!", "M-C-Space",
-      "C-Enter", "C-F1", "Ctrl+B",
-    ];
-    const emitted: string[] = [];
-    for (const input of inputs) {
-      const result = emitOmegaGConfig({ prefix: input });
-      expect(result.warnings).toEqual([]);
-      const prefix = parseToml(result.toml).tmux.prefix;
-      expect(typeof prefix).toBe("string");
-      emitted.push(prefix as string);
-    }
-    const proc = spawnSync(prefixCheck, emitted, { encoding: "utf8" });
-    expect(proc.status).toBe(0);
-    const lines = (proc.stdout ?? "").trim().split("\n");
-    expect(lines.length).toBe(emitted.length);
-    for (const line of lines) expect(line.startsWith("OK\t")).toBe(true);
-  });
+  const prefixCheckBinary = process.env.BETTERMUX_OMEGAG_PREFIX_CHECK?.trim();
+  test.skipIf(!prefixCheckBinary)(
+    "emitted prefixes are accepted by compiled omegag parse_combo when BETTERMUX_OMEGAG_PREFIX_CHECK is set",
+    () => {
+      const binary = prefixCheckBinary;
+      if (!binary) throw new Error("BETTERMUX_OMEGAG_PREFIX_CHECK is not set");
+      const inputs = [
+        "C-Space", "C-b", "M-C-a", "C-M-b", "M-S-Left", "M-A", "M-&", "S-&", "M-{",
+        "C-[", "C-\\", "S-A", "M-C-b", "M-S-A", "M-!", "M-\"", "M-_", "S-!", "M-C-Space",
+        "C-Enter", "C-F1", "Ctrl+B",
+      ];
+      const emitted: string[] = [];
+      for (const input of inputs) {
+        const result = emitOmegaGConfig({ prefix: input });
+        expect(result.warnings).toEqual([]);
+        const prefix = parseToml(result.toml).tmux.prefix;
+        expect(typeof prefix).toBe("string");
+        emitted.push(prefix as string);
+      }
+      const proc = spawnSync(binary, emitted, { encoding: "utf8" });
+      expect(proc.error).toBeUndefined();
+      expect(proc.status).toBe(0);
+      const lines = (proc.stdout ?? "").trim().split("\n");
+      expect(lines.length).toBe(emitted.length);
+      for (const line of lines) expect(line.startsWith("OK\t")).toBe(true);
+    },
+  );
 });
 
 describe("checkOmegaGKeyCompat", () => {
@@ -1231,40 +1236,44 @@ describe("actions", () => {
     }
   });
 
-  const ds4ccBinary = "/home/vgpnk/Projects/omegag/target/release/ds4cc";
-  const ds4ccTest = existsSync(ds4ccBinary) ? test : test.skip;
-  ds4ccTest("ds4cc dry-run accepts emitted config when the binary exists", () => {
-    const binary = ds4ccBinary;
-    const tmp = mkdtempSync(join(tmpdir(), "bettermux-omegag-"));
-    try {
-      const configHome = join(tmp, "config");
-      mkdirSync(join(configHome, "ds4cc"), { recursive: true });
-      const cfg = emitOmegaGConfig({
-        session: "main",
-        prefix: "C-Space",
-        buttons: {
-          cross: "tmux:display-message -t main:0 bettermux",
-          options: "tmux:select-layout -t main:0 tiled",
-        },
-      });
-      writeFileSync(join(configHome, "ds4cc", "config.toml"), cfg.toml);
-      const result = spawnSync(binary, ["--dry-run", "--no-tray", "-v"], {
-        env: {
-          PATH: process.env.PATH ?? "/usr/bin:/bin",
-          HOME: tmp,
-          XDG_CONFIG_HOME: configHome,
-          XDG_RUNTIME_DIR: join(tmp, "runtime"),
-          TMPDIR: tmp,
-          TMUX_TMPDIR: join(tmp, "tmux"),
-        },
-        encoding: "utf8",
-        timeout: 2500,
-      });
-      const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-      expect(output).toContain("Loaded config from");
-      expect(output).not.toContain("unknown button mapping");
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  });
+  const ds4ccBinary = process.env.BETTERMUX_OMEGAG_DS4CC?.trim();
+  test.skipIf(!ds4ccBinary)(
+    "ds4cc dry-run accepts emitted config when BETTERMUX_OMEGAG_DS4CC is set",
+    () => {
+      const binary = ds4ccBinary;
+      if (!binary) throw new Error("BETTERMUX_OMEGAG_DS4CC is not set");
+      const tmp = mkdtempSync(join(tmpdir(), "bettermux-omegag-"));
+      try {
+        const configHome = join(tmp, "config");
+        mkdirSync(join(configHome, "ds4cc"), { recursive: true });
+        const cfg = emitOmegaGConfig({
+          session: "main",
+          prefix: "C-Space",
+          buttons: {
+            cross: "tmux:display-message -t main:0 bettermux",
+            options: "tmux:select-layout -t main:0 tiled",
+          },
+        });
+        writeFileSync(join(configHome, "ds4cc", "config.toml"), cfg.toml);
+        const result = spawnSync(binary, ["--dry-run", "--no-tray", "-v"], {
+          env: {
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            HOME: tmp,
+            XDG_CONFIG_HOME: configHome,
+            XDG_RUNTIME_DIR: join(tmp, "runtime"),
+            TMPDIR: tmp,
+            TMUX_TMPDIR: join(tmp, "tmux"),
+          },
+          encoding: "utf8",
+          timeout: 2500,
+        });
+        expect(result.error).toBeUndefined();
+        const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+        expect(output).toContain("Loaded config from");
+        expect(output).not.toContain("unknown button mapping");
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+  );
 });

@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { ImageCheck } from "../src/contracts.ts";
@@ -12,7 +11,8 @@ import {
   verifyGeneratedImage,
   verifySidecar,
 } from "../src/image/verify.ts";
-import { loadSibling } from "../src/paths.ts";
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredPng from "../vendor/rosebuttonxxt/tools/png.mjs";
 
 const WORKTREE = resolve(import.meta.dir, "..");
 const TEST_SCRATCH = process.env.BETTERMUX_TEST_TMPDIR?.trim();
@@ -20,9 +20,6 @@ const TEST_TMP_ROOT = TEST_SCRATCH && TEST_SCRATCH !== ""
   ? TEST_SCRATCH
   : join(WORKTREE, "out", "test-tmp");
 const SCRIPT_PATH = join(WORKTREE, "scripts", "verify-image.ts");
-const PRIOR_DIR = "/home/vgpnk/Projects/rosebutton-agent/out/opdomp";
-const ROUND2_DIR = "/home/vgpnk/Projects/rosebuttonapk/out/round2-image-verify";
-const APPLE_FIXTURE = "/home/vgpnk/Projects/rosebutton-agent/eval/fixtures/apple.png";
 const RED_PROMPT = "A solid pure red image (#FF0000) filling the entire canvas.";
 
 type Rgba = [number, number, number, number];
@@ -184,7 +181,7 @@ function insertAncillaryChunk(png: Buffer, type: string, data: Buffer): Buffer {
 }
 
 beforeAll(async () => {
-  pngApi = await loadSibling<PngApi>("rosebuttonxxt", "tools/png.mjs");
+  pngApi = vendoredPng as unknown as PngApi;
   await mkdir(TEST_TMP_ROOT, { recursive: true });
   tmpDir = await mkdtemp(join(TEST_TMP_ROOT, "run-"));
 
@@ -796,107 +793,64 @@ describe("scripts/verify-image.ts CLI", () => {
   });
 });
 
-describe("prior generated artifacts", () => {
-  const priorCases: Array<{
-    pngPath: string;
-    label: string;
-    color: [number, number, number];
-    center: [number, number, number];
-    hasCaBX: boolean;
-    expectedSha256?: string;
-    exactCenter?: Rgba;
-  }> = [
-    {
-      pngPath: join(PRIOR_DIR, "red-1024.png"),
-      label: "red-1024.png",
-      color: [255, 0, 0],
-      center: [248, 2, 2],
-      hasCaBX: true,
-    },
-    {
-      pngPath: join(PRIOR_DIR, "image-1797333472793-40e0c410.png"),
-      label: "image-1797333472793-40e0c410.png",
-      color: [0, 0, 255],
-      center: [0, 2, 253],
-      hasCaBX: false,
-    },
-    {
-      pngPath: join(ROUND2_DIR, "red-square.png"),
-      label: "red-square.png",
-      color: [255, 0, 0],
-      center: [246, 2, 3],
-      hasCaBX: true,
-      expectedSha256: "af7b30646793e1fd8c3b28a594e2b6480f7a82127dc6793b5f6be1d90e1ba8d1",
-      exactCenter: [246, 2, 3, 255],
-    },
-  ];
-
-  for (const prior of priorCases) {
-    const pngPath = prior.pngPath;
+describe("synthetic 1024x1024 generated artifacts", () => {
+  test("verifies synthetic red PNG with embedded caBX chunk and sidecar", async () => {
+    const caBXData = Buffer.from(Array.from({ length: 64 }, (_, index) => (index * 17 + 3) % 256));
+    const bytes = insertAncillaryChunk(noisyRedBytes, "caBX", caBXData);
+    const pngPath = join(tmpDir, "synthetic-red-cabx.png");
     const sidecarPath = `${pngPath}.generation.json`;
-    const present = existsSync(pngPath) && existsSync(sidecarPath);
-    const priorTest = present ? test : test.skip;
-    priorTest(`verifies prior artifact ${prior.label}`, async () => {
-      const bytes = await readFile(pngPath);
-      const shaBefore = sha256Hex(bytes);
-      const decoded = pngApi.readPng(bytes);
-      expect(decoded.width).toBe(1024);
-      expect(decoded.height).toBe(1024);
-      if (prior.hasCaBX) {
-        expect(chunkTypes(bytes)).toContain("caBX");
-        const reencoded = pngApi.encodePng({
-          width: decoded.width,
-          height: decoded.height,
-          rgba: decoded.rgba,
-        });
-        expect(chunkTypes(reencoded)).not.toContain("caBX");
-      }
-      if (prior.exactCenter !== undefined) {
-        expect(pngApi.readPngPixel(bytes, 512, 512).rgba).toEqual(prior.exactCenter);
-      }
-      const result = await verifyGeneratedImage({
-        pngPath,
-        sidecarPath,
-        expected: { color: prior.color, tolerance: 32 },
-      });
-      expect(result.ok).toBe(true);
-      expect(result.metrics.width).toBe(1024);
-      expect(result.metrics.height).toBe(1024);
-      expect(result.metrics.center).toBeDefined();
-      for (let channel = 0; channel < 3; channel += 1) {
-        expect(Math.abs((result.metrics.center?.[channel] ?? 0) - prior.center[channel]!)).toBeLessThanOrEqual(4);
-      }
-      expect(result.metrics.center?.[3]).toBe(255);
-      if (prior.exactCenter !== undefined) {
-        expect(result.metrics.center).toEqual(prior.exactCenter);
-      }
-      if (prior.expectedSha256 !== undefined) {
-        expect(result.metrics.sha256).toBe(prior.expectedSha256);
-        expect(shaBefore).toBe(prior.expectedSha256);
-      }
-      expect(sha256Hex(await readFile(pngPath))).toBe(shaBefore);
-    });
-  }
-
-  const appleTest = existsSync(APPLE_FIXTURE) ? test : test.skip;
-  appleTest("decodes real C2PA fixture apple.png", async () => {
-    const bytes = await readFile(APPLE_FIXTURE);
+    await writeFile(pngPath, bytes);
+    await writeFile(sidecarPath, `${JSON.stringify(makeSidecar(pngPath, bytes, 1024, 1024), null, 2)}\n`);
     const shaBefore = sha256Hex(bytes);
-    expect(bytes.length).toBe(1_400_083);
     expect(chunkTypes(bytes)).toContain("caBX");
     const decoded = pngApi.readPng(bytes);
     expect(decoded.width).toBe(1024);
     expect(decoded.height).toBe(1024);
-    const rgbaBefore = Buffer.from(decoded.rgba);
     const reencoded = pngApi.encodePng({
       width: decoded.width,
       height: decoded.height,
       rgba: decoded.rgba,
     });
     expect(chunkTypes(reencoded)).not.toContain("caBX");
-    expect(decoded.rgba.equals(rgbaBefore)).toBe(true);
-    expect(pngApi.readPngPixel(reencoded, 512, 512).rgba).toEqual([199, 9, 4, 255]);
-    expect(pngApi.readPngPixel(bytes, 512, 512).rgba).toEqual([199, 9, 4, 255]);
-    expect(sha256Hex(await readFile(APPLE_FIXTURE))).toBe(shaBefore);
+    const result = await verifyGeneratedImage({
+      pngPath,
+      sidecarPath,
+      expected: { color: [255, 0, 0], tolerance: 32, prompt: RED_PROMPT },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.metrics.width).toBe(1024);
+    expect(result.metrics.height).toBe(1024);
+    expect(result.metrics.center).toBeDefined();
+    expect(result.metrics.center).toEqual(pngApi.readPngPixel(bytes, 512, 512).rgba);
+    for (let channel = 0; channel < 3; channel += 1) {
+      expect(Math.abs((result.metrics.center?.[channel] ?? 0) - [255, 0, 0][channel]!)).toBeLessThanOrEqual(10);
+    }
+    expect(result.metrics.center?.[3]).toBe(255);
+    expect(result.metrics.sha256).toBe(shaBefore);
+    expect(sha256Hex(await readFile(pngPath))).toBe(shaBefore);
+  });
+
+  test("verifies synthetic blue PNG with matching sidecar", async () => {
+    const bytes = makeImage(1024, 1024, (_x, _y, index) => {
+      const noise = ((index * 29 + 7) % 9) - 4;
+      return [0, (index * 13 + 2) % 7, Math.max(0, Math.min(255, 255 + noise)), 255];
+    });
+    const pngPath = join(tmpDir, "synthetic-blue-1024.png");
+    const sidecarPath = `${pngPath}.generation.json`;
+    await writeFile(pngPath, bytes);
+    await writeFile(sidecarPath, `${JSON.stringify(makeSidecar(pngPath, bytes, 1024, 1024), null, 2)}\n`);
+    const result = await verifyGeneratedImage({
+      pngPath,
+      sidecarPath,
+      expected: { color: [0, 0, 255], tolerance: 32 },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.metrics.width).toBe(1024);
+    expect(result.metrics.height).toBe(1024);
+    expect(result.metrics.center).toBeDefined();
+    for (let channel = 0; channel < 3; channel += 1) {
+      expect(Math.abs((result.metrics.center?.[channel] ?? 0) - [0, 0, 255][channel]!)).toBeLessThanOrEqual(8);
+    }
+    expect(result.metrics.center?.[3]).toBe(255);
   });
 });

@@ -1,15 +1,17 @@
 /**
- * Theme colour adapter over the rosebuttonxxt colour core.
+ * Theme colour adapter over the vendored rosebuttonxxt colour core (MIT).
  *
- * The core module is resolved at runtime through `loadSibling` (sibling checkout
- * discovery lives in `src/paths.ts`) and called exactly once per conversion via
- * `formatAll`, reading the rows bettermux needs by id.
+ * The core module is bundled in `vendor/rosebuttonxxt/` and imported statically
+ * so the theme slice runs in a clean clone with no sibling checkout or env
+ * override. It is called once per conversion via `formatAll`, reading the rows
+ * bettermux needs by id.
  *
  * `ThemeColor` is opaque 8-bit sRGB: alpha in text/RGBA8 input is projected
  * away (matching rosebuttonxxt's `tmux-colour`/`tmux-rgb` rows), not composited.
  */
 import type { ThemeColor } from "../contracts.ts";
-import { loadSibling } from "../paths.ts";
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredColorCore from "../../vendor/rosebuttonxxt/src/color/index.js";
 
 interface ColorRow {
   id: string;
@@ -34,7 +36,7 @@ interface ColorCore {
 
 const MAX_TEXT_LENGTH = 1024;
 
-const colorCore = await loadSibling<ColorCore>("rosebuttonxxt", "src/color/index.js");
+const colorCore = vendoredColorCore as unknown as ColorCore;
 
 function requireRow(rows: Map<string, ColorRow>, id: string): string {
   const row = rows.get(id);

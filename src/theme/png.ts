@@ -1,12 +1,14 @@
 /**
  * PNG pixel access for the theme slice.
  *
- * Decoding goes through rosebuttonxxt `tools/png.mjs` (headless, no DOM) loaded
- * via `loadSibling`. `PngError` failures are wrapped as
- * `PNG <path>: <code>: <message>` with `code` preserved on the thrown Error.
+ * Decoding goes through the vendored rosebuttonxxt `tools/png.mjs` (headless,
+ * no DOM, MIT) imported statically from `vendor/rosebuttonxxt/`. `PngError`
+ * failures are wrapped as `PNG <path>: <code>: <message>` with `code` preserved
+ * on the thrown Error.
  */
 import { readFileSync } from "node:fs";
-import { loadSibling } from "../paths.ts";
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredPng from "../../vendor/rosebuttonxxt/tools/png.mjs";
 
 export interface PngDimensions {
   width: number;
@@ -33,7 +35,7 @@ interface PngModule {
   encodePng(options: { width: number; height: number; rgba: Buffer }): Buffer;
 }
 
-const png = await loadSibling<PngModule>("rosebuttonxxt", "tools/png.mjs");
+const png = vendoredPng as unknown as PngModule;
 
 /** Encode 8-bit RGBA pixels as a deterministic PNG (re-exported from rosebuttonxxt). */
 export const encodePng = png.encodePng;

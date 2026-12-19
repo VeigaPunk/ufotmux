@@ -1,5 +1,6 @@
-/** Lazy loader and error formatting for rosebuttonxxt's headless PNG tools. */
-import { loadSibling } from "../paths.ts";
+/** Loader and error formatting for the vendored rosebuttonxxt headless PNG tools (MIT). */
+// @ts-expect-error -- vendored plain-JS module ships without TypeScript declarations.
+import * as vendoredPng from "../../vendor/rosebuttonxxt/tools/png.mjs";
 
 /** Shape of the exports used from rosebuttonxxt `tools/png.mjs`. */
 export interface PngModule {
@@ -13,17 +14,11 @@ export interface PngModule {
   ): { width: number; height: number; rgba: [number, number, number, number] };
 }
 
-let pngModulePromise: Promise<PngModule> | undefined;
+const png = vendoredPng as unknown as PngModule;
 
-/** Load (once) rosebuttonxxt `tools/png.mjs` from the sibling checkout. */
+/** Return the statically vendored rosebuttonxxt `tools/png.mjs` module. */
 export function loadPngModule(): Promise<PngModule> {
-  if (pngModulePromise === undefined) {
-    pngModulePromise = loadSibling<PngModule>("rosebuttonxxt", "tools/png.mjs").catch((error: unknown) => {
-      pngModulePromise = undefined;
-      throw error;
-    });
-  }
-  return pngModulePromise;
+  return Promise.resolve(png);
 }
 
 /** Format an error, prefixing PngError / errno codes when present. */
