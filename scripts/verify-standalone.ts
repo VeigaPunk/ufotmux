@@ -23,13 +23,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const allowDirty = process.argv.includes("--allow-dirty");
-if (process.argv.some((arg) => arg !== "--allow-dirty" && arg !== "--json")) {
+const args = process.argv.slice(2);
+const allowDirty = args.includes("--allow-dirty");
+if (args.some((arg) => arg !== "--allow-dirty" && arg !== "--json")) {
   throw new Error("usage: bun scripts/verify-standalone.ts [--json] [--allow-dirty]");
 }
 const PACKAGE_VERSION = String((JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: unknown }).version);
 const PACKAGE_DIR = `bettermux-${PACKAGE_VERSION}`;
 const OUTPUT = join(ROOT, "out", "release");
+mkdirSync(join(ROOT, "out"), { recursive: true });
 const WORK = mkdtempSync(join(ROOT, "out", "standalone-gate-"));
 const HOME = join(WORK, "home");
 const TMP = join(WORK, "tmp");
@@ -37,11 +39,14 @@ const PROBE_TMP = process.env.BETVERIFY_TMPDIR ?? join(WORK, "probe");
 const TOOLS = join(WORK, "tools");
 for (const directory of [HOME, TMP, PROBE_TMP, TOOLS]) mkdirSync(directory, { recursive: true });
 symlinkSync(process.execPath, join(TOOLS, "bun"));
+const fnmNode = join(process.env.HOME ?? "", ".local/share/fnm/aliases/default/bin/node");
+const hasFnmNode = existsSync(fnmNode);
+if (hasFnmNode) symlinkSync(fnmNode, join(TOOLS, "node"));
 
 const checks: Array<{ name: string; ok: boolean; detail: string }> = [];
 function check(name: string, ok: boolean, detail: string): void {
   checks.push({ name, ok, detail });
-  if (!process.argv.includes("--json")) console.log(`${ok ? "PASS" : "FAIL"} ${name}: ${detail}`);
+  if (!args.includes("--json")) console.log(`${ok ? "PASS" : "FAIL"} ${name}: ${detail}`);
 }
 function digest(bytes: Uint8Array | string): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -56,7 +61,8 @@ function available(command: string): string | undefined {
 function isolatedCommand(command: string, args: string[], cwd: string): { command: string; args: string[] } {
   const env = [
     "-i", `HOME=${HOME}`, `TMPDIR=${TMP}`, `BETVERIFY_TMPDIR=${PROBE_TMP}`,
-    `PATH=${TOOLS}`, "LANG=C", "LC_ALL=C", "TZ=UTC",
+    `BETTERMUX_PROBE_TMPDIR=${PROBE_TMP}`, `PATH=${TOOLS}`, "LANG=C", "LC_ALL=C", "TZ=UTC",
+    `BUN_BIN=${process.execPath}`,
     "RB_ROSEBUTTON_DIR=/nonexistent/rosebutton", "RB_XXT_DIR=/nonexistent/rosebuttonxxt",
     "RB_ROSEBUTTON_AGENT_DIR=/nonexistent/rosebutton-agent", "RB_OMEGAG_DIR=/nonexistent/omegag",
     "RB_OPDOMP_DIR=/nonexistent/opdomp",
@@ -77,12 +83,6 @@ const bwrapPath = available("bwrap");
 const bwrap = bwrapPath !== undefined && spawnSync(bwrapPath, ["--ro-bind", "/", "/", "--unshare-net", "--clearenv", "true"], {
   stdio: "ignore", timeout: 10_000,
 }).status === 0;
-if (bwrapPath !== undefined && bwrap && Buffer.byteLength(PROBE_TMP) <= 80) {
-  for (const command of ["tmux", "python3"]) {
-    const path = available(command);
-    if (path !== undefined) symlinkSync(path, join(TOOLS, command));
-  }
-}
 
 function invoke(command: string, args: string[], cwd: string, isolated = true): SpawnSyncReturns<string> {
   const selected = isolated ? isolatedCommand(command, args, cwd) : { command, args };
@@ -96,7 +96,8 @@ function invoke(command: string, args: string[], cwd: string, isolated = true): 
 function successful(command: string, args: string[], cwd: string, isolated = true): string {
   const child = invoke(command, args, cwd, isolated);
   if (child.error !== undefined || child.status !== 0) {
-    throw new Error(`${command} ${args.join(" ")} failed: ${child.error?.message ?? child.stderr ?? child.stdout}`);
+    const output = [child.stderr, child.stdout].filter((part) => part.trim() !== "").join("\n");
+    throw new Error(`${command} ${args.join(" ")} failed: ${child.error?.message ?? output}`);
   }
   return child.stdout;
 }
@@ -193,10 +194,11 @@ const imageChecks = property(image, "checks");
 check("image.synthetic-48", property(image, "ok") === true && Array.isArray(imageChecks) && imageChecks.length === 48, "synthetic red 8x8 / 48 checks / 0 failed");
 
 const demosVerifier = join(pkg, "demos", "verify-demos.mjs");
-const demos1 = successful("bun", [demosVerifier], pkg);
-const demos2 = successful("bun", [demosVerifier], pkg);
+if (!hasFnmNode) throw new Error("fnm Node >=24 is required to orchestrate sandboxed demo child processes");
+const demos1 = successful("node", [demosVerifier], pkg);
+const demos2 = successful("node", [demosVerifier], pkg);
 check("demos.six", demos1.includes("demo manifest OK (6 demos)") && demos1 === demos2, demos1.trim().split("\n").map((line) => line.split(":")[0]).join(" | "));
-const showcase = json("bun", [join(pkg, "showcase.mjs"), "--once", "--json"], pkg);
+const showcase = json("node", [join(pkg, "showcase.mjs"), "--once", "--json"], pkg);
 check("showcase.once-json", property(showcase, "ok") === true && Object.keys(property(showcase, "results") as object).length === 7, "probe 3.4/3.7/3.8 + theme + bootstrap + omegag + image");
 
 const badFixture = invoke("bun", [cli, "probe", "--fixture", "3.9", "--json"], pkg);
@@ -230,7 +232,7 @@ rmSync(OUTPUT, { recursive: true, force: true });
 mkdirSync(OUTPUT, { recursive: true });
 cpSync(buildOut, OUTPUT, { recursive: true });
 writeFileSync(join(OUTPUT, "verify-report.json"), `${JSON.stringify(report, null, 2)}\n`);
-if (process.argv.includes("--json")) console.log(JSON.stringify(report, null, 2));
+if (args.includes("--json")) console.log(JSON.stringify(report, null, 2));
 const failureCount = checks.filter((entry) => !entry.ok).length;
 console.log(`standalone verification ${report.ok ? "OK" : "FAILED"}: ${checks.length - failureCount}/${checks.length} checks passed`);
 if (!report.ok) process.exitCode = 1;

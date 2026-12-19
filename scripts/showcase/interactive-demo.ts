@@ -80,7 +80,9 @@ function commandFor(action: Action): string[] {
 }
 
 function execute(action: Action): JsonObject {
-  const child = spawnSync(process.execPath, [cli, ...commandFor(action)], {
+  // A verifier may orchestrate this Node-compatible driver while requiring Bun for every capability child.
+  const runtime = process.env.BETVERIFY_BUN_BIN ?? process.execPath;
+  const child = spawnSync(process.env.BUN_BIN ?? runtime, [cli, ...commandFor(action)], {
     cwd: SCRIPT_DIR,
     env: {
       ...process.env,

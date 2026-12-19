@@ -133,3 +133,6 @@ tmux implementation is clean-room; the public MIT rosebuttonxxt/Culori and omega
    strict standalone gate are the release evidence; the full extended suite remains a separate host
    regression run.
 6. omegaG emission/validation is not a claim that physical controller input drove a live tmux action.
+7. `verify-standalone.ts` uses fnm Node 24 solely to orchestrate nested demo processes inside
+   bubblewrap (Bun cannot spawn children in that sandbox on the verified host). Product entrypoints
+   and capability children remain Bun-only; ordinary `bun demos/verify-demos.ts` needs no Node.

@@ -108,7 +108,9 @@ Outputs are written to gitignored `out/release/`: `bettermux-0.1.0.tar.gz`, `.zi
 JavaScript for Bun, not a non-reproducible `bun build --compile` executable. The release verifier
 uses an empty environment, fresh HOME/TMPDIR, no network (bubblewrap when available), a clean
 `git archive HEAD` clone, and the hidden/absent sibling boundary. It also runs the demo verifier
-and public showcase from the extracted archive.
+and public showcase from the extracted archive. For nested child orchestration inside bubblewrap,
+the development verifier uses fnm Node 24; each capability child and every shipped entrypoint still
+uses Bun, and ordinary `demos/verify-demos.ts` runs need Bun only.
 
 In the package:
 
